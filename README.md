@@ -63,10 +63,24 @@ radioConnected();               // 1 if another board is in the room
 
 You can also test with two browser tabs on one computer.
 
+## Deploying to Vercel
+
+`vercel.json` deploys the app as one project with two [Services](https://vercel.com/docs/services) (beta):
+`client` (the Vite build) serves the site, and `server` (Express) handles `/api/*` and the `/ws` radio WebSocket.
+
+On Vercel, several server instances run at once and none keeps memory or disk between requests,
+so radio rooms and saved projects use **Redis** (Upstash, from the Vercel Marketplace). The server
+picks it up from `REDIS_URL`. Without `REDIS_URL`, as in local development, it keeps rooms in memory
+and saves projects to `server/data/projects.json`.
+
+To run the server locally against the project's Redis: `vercel env pull`, then
+`node --env-file=../.env.local src/index.js` in `server/`.
+
 ## Project layout
 
 ```
 server/src/index.js        Express API (/api/projects, /api/network) + WebSocket radio hub (/ws)
+server/src/store.js        project storage + room messaging: Redis, or in-memory/file locally
 client/src/lang/           C compiler (lexer, parser, type-checking code generator) + tests
 client/src/sim/            parts catalog, circuit solver, board state, runtime, audio
 client/src/net/radio.ts    WebSocket radio client

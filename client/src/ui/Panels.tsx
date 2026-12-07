@@ -152,7 +152,7 @@ interface RadioPanelProps {
 }
 
 export function RadioPanel({ status, log, room, name, onRoom, onName, onJoin, onLeave }: RadioPanelProps) {
-  const [net, setNet] = useState<{ addresses: string[] } | null>(null);
+  const [net, setNet] = useState<{ hosted: boolean; addresses: string[] } | null>(null);
   useEffect(() => { fetch('/api/network').then((r) => r.json()).then(setNet).catch(() => {}); }, []);
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [log]);
@@ -179,8 +179,10 @@ export function RadioPanel({ status, log, room, name, onRoom, onName, onJoin, on
         )}
         <div className="muted small help">
           <b>Link two computers:</b> on the other computer open{' '}
-          {net?.addresses?.length ? net.addresses.map((a) => <code key={a}>http://{a}{port}</code>) : <code>http://&lt;this-computer's-IP&gt;{port}</code>}
-          {' '}(same Wi-Fi), join the same room, and use <code>radioSend(id, value)</code> on one board and <code>radioRead(id)</code> on the other.
+          {net?.hosted ? <code>{location.origin}</code>
+            : net?.addresses?.length ? net.addresses.map((a) => <code key={a}>http://{a}{port}</code>)
+            : <code>http://&lt;this-computer's-IP&gt;{port}</code>}
+          {net?.hosted ? ' (from anywhere)' : ' (same Wi-Fi)'}, join the same room, and use <code>radioSend(id, value)</code> on one board and <code>radioRead(id)</code> on the other.
           Try the “Remote: controller” and “Remote: receiver” examples.
         </div>
       </div>

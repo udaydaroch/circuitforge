@@ -1,43 +1,25 @@
 // CircuitForge server
-// - REST API to save / load projects (stored as JSON on disk)
+// - REST API to save / load projects
 // - WebSocket "radio" hub: boards in the same room can send values to each other,
 //   even when they run on different computers.
+// Runs locally with `node src/index.js`, and on Vercel as a function that exports
+// the HTTP server (Vercel handles listening and WebSocket upgrades).
 import express from 'express';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { createBackends } from './store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3001;
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const DATA_FILE = path.join(DATA_DIR, 'projects.json');
+const ON_VERCEL = !!process.env.VERCEL;
 const CLIENT_DIST = path.join(__dirname, '..', '..', 'client', 'dist');
 
-// ---------------------------------------------------------------- storage
-async function loadProjects() {
-  try {
-    return JSON.parse(await fs.readFile(DATA_FILE, 'utf8'));
-  } catch {
-    return {};
-  }
-}
-
-let writeQueue = Promise.resolve();
-function saveProjects(projects) {
-  // Serialise writes so concurrent requests can't interleave a half-written file.
-  writeQueue = writeQueue.then(async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmp = DATA_FILE + '.tmp';
-    await fs.writeFile(tmp, JSON.stringify(projects, null, 2));
-    await fs.rename(tmp, DATA_FILE);
-  });
-  return writeQueue;
-}
+const { kind, projects, bus } = createBackends();
 
 function validateProject(body) {
   if (!body || typeof body !== 'object') return 'Body must be a JSON object';
@@ -52,94 +34,89 @@ function validateProject(body) {
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
+// Pass async errors (e.g. storage unavailable) to Express instead of crashing.
+const route = (fn) => (req, res, next) => fn(req, res).catch(next);
 
-app.get('/api/projects', async (_req, res) => {
-  const projects = await loadProjects();
-  const list = Object.values(projects)
+app.get('/api/health', (_req, res) => res.json({ ok: true, storage: kind }));
+
+app.get('/api/projects', route(async (_req, res) => {
+  const list = (await projects.list())
     .map(({ id, name, updatedAt }) => ({ id, name, updatedAt }))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   res.json(list);
-});
+}));
 
-app.get('/api/projects/:id', async (req, res) => {
-  const projects = await loadProjects();
-  const p = projects[req.params.id];
+app.get('/api/projects/:id', route(async (req, res) => {
+  const p = await projects.get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Project not found' });
   res.json(p);
-});
+}));
 
-app.post('/api/projects', async (req, res) => {
+app.post('/api/projects', route(async (req, res) => {
   const err = validateProject(req.body);
   if (err) return res.status(400).json({ error: err });
-  const projects = await loadProjects();
-  const id = randomUUID();
   const { name, code, parts, wires } = req.body;
-  projects[id] = { id, name: name.trim(), code, parts, wires, updatedAt: new Date().toISOString() };
-  await saveProjects(projects);
-  res.status(201).json(projects[id]);
-});
+  const p = { id: randomUUID(), name: name.trim(), code, parts, wires, updatedAt: new Date().toISOString() };
+  await projects.put(p);
+  res.status(201).json(p);
+}));
 
-app.put('/api/projects/:id', async (req, res) => {
+app.put('/api/projects/:id', route(async (req, res) => {
   const err = validateProject(req.body);
   if (err) return res.status(400).json({ error: err });
-  const projects = await loadProjects();
-  if (!projects[req.params.id]) return res.status(404).json({ error: 'Project not found' });
+  if (!(await projects.get(req.params.id))) return res.status(404).json({ error: 'Project not found' });
   const { name, code, parts, wires } = req.body;
-  projects[req.params.id] = {
-    id: req.params.id, name: name.trim(), code, parts, wires, updatedAt: new Date().toISOString(),
-  };
-  await saveProjects(projects);
-  res.json(projects[req.params.id]);
-});
+  const p = { id: req.params.id, name: name.trim(), code, parts, wires, updatedAt: new Date().toISOString() };
+  await projects.put(p);
+  res.json(p);
+}));
 
-app.delete('/api/projects/:id', async (req, res) => {
-  const projects = await loadProjects();
-  if (!projects[req.params.id]) return res.status(404).json({ error: 'Project not found' });
-  delete projects[req.params.id];
-  await saveProjects(projects);
+app.delete('/api/projects/:id', route(async (req, res) => {
+  if (!(await projects.remove(req.params.id))) return res.status(404).json({ error: 'Project not found' });
   res.status(204).end();
-});
+}));
 
-// Tell the UI which addresses other computers on the LAN can use to reach us.
+// Tell the UI how other computers can reach this server. When hosted (Vercel),
+// the page's own URL works from anywhere, so no LAN addresses are listed.
 app.get('/api/network', (_req, res) => {
-  const addresses = Object.values(os.networkInterfaces())
+  const addresses = ON_VERCEL ? [] : Object.values(os.networkInterfaces())
     .flat()
     .filter((a) => a && a.family === 'IPv4' && !a.internal)
     .map((a) => a.address);
-  res.json({ addresses, port: PORT, rooms: [...rooms.keys()].map((r) => ({ room: r, members: rooms.get(r).size })) });
+  res.json({ hosted: ON_VERCEL, addresses, port: PORT });
 });
 
-if (existsSync(CLIENT_DIST)) {
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Server error, please try again' });
+});
+
+if (!ON_VERCEL && existsSync(CLIENT_DIST)) {
   app.use(express.static(CLIENT_DIST));
   app.get(/^\/(?!api|ws).*/, (_req, res) => res.sendFile(path.join(CLIENT_DIST, 'index.html')));
 }
 
 // ---------------------------------------------------------------- radio hub
+// Every room is a pub/sub channel. A board's messages are published to the room;
+// each server instance forwards them to its own connected boards in that room.
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
-/** @type {Map<string, Set<import('ws').WebSocket>>} */
-const rooms = new Map();
+const sendJson = (ws, msg) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
 
-function roomPeers(room) {
-  return [...(rooms.get(room) ?? [])].map((c) => ({ id: c.clientId, name: c.clientName }));
+async function announcePeers(room) {
+  await bus.publish(room, { type: 'peers-changed' });
 }
 
-function broadcast(room, msg, except) {
-  const data = JSON.stringify(msg);
-  for (const client of rooms.get(room) ?? []) {
-    if (client !== except && client.readyState === client.OPEN) client.send(data);
-  }
-}
-
-function leave(ws) {
+async function leave(ws) {
   const room = ws.room;
-  if (!room || !rooms.has(room)) return;
-  rooms.get(room).delete(ws);
-  if (rooms.get(room).size === 0) rooms.delete(room);
-  else broadcast(room, { type: 'peers', peers: roomPeers(room) });
+  if (!room) return;
   ws.room = null;
+  bus.unsubscribe(room, ws.onRoomMessage);
+  try {
+    await bus.removePeer(room, ws.clientId);
+    await announcePeers(room);
+  } catch (e) { console.error('leave', e.message); }
 }
 
 wss.on('connection', (ws) => {
@@ -148,59 +125,73 @@ wss.on('connection', (ws) => {
   ws.room = null;
   ws.isAlive = true;
   ws.on('pong', () => (ws.isAlive = true));
-  ws.send(JSON.stringify({ type: 'hello', id: ws.clientId }));
 
-  ws.on('message', (raw) => {
-    let msg;
-    try {
-      msg = JSON.parse(raw.toString());
-    } catch {
-      return;
+  // Messages from the room's channel (published by any instance).
+  ws.onRoomMessage = async (msg) => {
+    if (msg.type === 'recv') {
+      if (msg.senderId !== ws.clientId) sendJson(ws, { type: 'recv', id: msg.id, value: msg.value, from: msg.from });
+    } else if (msg.type === 'peers-changed' && ws.room) {
+      try { sendJson(ws, { type: 'peers', peers: await bus.getPeers(ws.room) }); } catch (e) { console.error('peers', e.message); }
     }
-    switch (msg.type) {
-      case 'join': {
-        const room = String(msg.room ?? '').trim().slice(0, 40);
-        if (!room) return;
-        leave(ws);
-        if (typeof msg.name === 'string' && msg.name.trim()) ws.clientName = msg.name.trim().slice(0, 30);
-        ws.room = room;
-        if (!rooms.has(room)) rooms.set(room, new Set());
-        rooms.get(room).add(ws);
-        ws.send(JSON.stringify({ type: 'joined', room }));
-        broadcast(room, { type: 'peers', peers: roomPeers(room) });
-        break;
+  };
+
+  sendJson(ws, { type: 'hello', id: ws.clientId });
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw.toString()); } catch { return; }
+    try {
+      switch (msg.type) {
+        case 'join': {
+          const room = String(msg.room ?? '').trim().slice(0, 40);
+          if (!room) return;
+          await leave(ws);
+          if (typeof msg.name === 'string' && msg.name.trim()) ws.clientName = msg.name.trim().slice(0, 30);
+          ws.room = room;
+          bus.subscribe(room, ws.onRoomMessage);
+          await bus.setPeer(room, ws.clientId, ws.clientName);
+          sendJson(ws, { type: 'joined', room });
+          await announcePeers(room);
+          break;
+        }
+        case 'leave':
+          await leave(ws);
+          sendJson(ws, { type: 'left' });
+          break;
+        case 'send': {
+          if (!ws.room) return;
+          const id = Number(msg.id);
+          const value = Number(msg.value);
+          if (!Number.isFinite(id) || !Number.isFinite(value)) return;
+          await bus.publish(ws.room, { type: 'recv', id, value, from: ws.clientName, senderId: ws.clientId });
+          break;
+        }
       }
-      case 'leave':
-        leave(ws);
-        ws.send(JSON.stringify({ type: 'left' }));
-        break;
-      case 'send': {
-        if (!ws.room) return;
-        const id = Number(msg.id);
-        const value = Number(msg.value);
-        if (!Number.isFinite(id) || !Number.isFinite(value)) return;
-        broadcast(ws.room, { type: 'recv', id, value, from: ws.clientName }, ws);
-        break;
-      }
+    } catch (e) {
+      console.error('radio', e.message);
+      sendJson(ws, { type: 'error', message: 'Radio is temporarily unavailable' });
     }
   });
 
-  ws.on('close', () => leave(ws));
+  ws.on('close', () => { void leave(ws); });
 });
 
-// Drop dead connections so room member counts stay accurate.
+// Ping boards to drop dead connections, and refresh room membership so boards on
+// instances that disappeared age out of the peer list.
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
-    if (!ws.isAlive) {
-      ws.terminate();
-      continue;
-    }
+    if (!ws.isAlive) { ws.terminate(); continue; }
     ws.isAlive = false;
     ws.ping();
+    if (ws.room) bus.setPeer(ws.room, ws.clientId, ws.clientName).catch(() => {});
   }
 }, 15000);
-wss.on('close', () => clearInterval(heartbeat));
+heartbeat.unref();
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`CircuitForge server on http://localhost:${PORT}`);
-});
+if (!ON_VERCEL) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`CircuitForge server on http://localhost:${PORT} (storage: ${kind})`);
+  });
+}
+
+export default server;
