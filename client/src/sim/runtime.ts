@@ -1,5 +1,6 @@
 // Executes compiled C programs against the simulated board.
-import { BoardState, MODE_INPUT, MODE_OUTPUT, MODE_PULLUP, PIN_COUNT } from './board';
+import { BoardState, MODE_INPUT, MODE_OUTPUT, MODE_PULLUP, PIN_COUNT, SCREEN_H, SCREEN_W } from './board';
+import { glyph } from './font5x7';
 import { PWM_PINS, pinName } from './catalog';
 
 export class StopSignal extends Error {}
@@ -152,6 +153,37 @@ export class Runtime {
 
     const print = (s: string) => host.serialOut(s);
 
+    // ---- display drawing (colour: 0 = off, 1 = on, 2 = invert)
+    const fb = board.draw;
+    const px = (x: number, y: number, c: number) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H) return;
+      const i = y * SCREEN_W + x;
+      fb[i] = c === 2 ? fb[i] ^ 1 : c ? 1 : 0;
+    };
+    const col = (c: number | undefined) => (c === undefined ? 1 : Math.trunc(c));
+    const hline = (x0: number, x1: number, y: number, c: number) => {
+      if (x1 < x0) [x0, x1] = [x1, x0];
+      for (let x = Math.max(0, Math.round(x0)); x <= Math.min(SCREEN_W - 1, Math.round(x1)); x++) px(x, y, c);
+    };
+    let textSize = 1;
+    const drawText = (x: number, y: number, s: string, size: number) => {
+      const z = Math.max(1, Math.min(4, Math.trunc(size) || 1));
+      let cx = Math.round(x), cy = Math.round(y);
+      for (const ch of s) {
+        if (ch === '\n') { cx = Math.round(x); cy += 8 * z; continue; }
+        const g = glyph(ch.charCodeAt(0));
+        for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 7; gy++) {
+          if (!((g[gx] >> gy) & 1)) continue;
+          for (let a = 0; a < z; a++) for (let b = 0; b < z; b++) px(cx + gx * z + a, cy + gy * z + b, 1);
+        }
+        cx += 6 * z;
+      }
+    };
+    const screen = {
+      text: (x: number, y: number, s: string) => drawText(x, y, s, textSize),
+    };
+
     const lib: Record<string, (...a: number[]) => any> = {
       pinMode(pin, mode) {
         pin = checkPin(pin, 'pinMode');
@@ -250,6 +282,57 @@ export class Runtime {
       radioReadFloat: (id) => host.radio.read(Math.trunc(id)),
       radioAvailable: (id) => (host.radio.available(Math.trunc(id)) ? 1 : 0),
       radioConnected: () => (host.radio.connected() ? 1 : 0),
+      screenClear() { fb.fill(0); },
+      screenFill(c) { fb.fill(c ? 1 : 0); },
+      screenPixel(x, y, c) { px(x, y, col(c)); },
+      screenGetPixel(x, y) {
+        x = Math.round(x); y = Math.round(y);
+        return x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H ? 0 : fb[y * SCREEN_W + x];
+      },
+      screenLine(x0, y0, x1, y1, c) {
+        c = col(c);
+        x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+        const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        let err = dx + dy;
+        for (let n = 0; n < 4096; n++) {
+          px(x0, y0, c);
+          if (x0 === x1 && y0 === y1) break;
+          const e2 = 2 * err;
+          if (e2 >= dy) { err += dy; x0 += sx; }
+          if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+      },
+      screenRect(x, y, w, h, c) {
+        c = col(c); x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+        if (w <= 0 || h <= 0) return;
+        hline(x, x + w - 1, y, c);
+        if (h > 1) hline(x, x + w - 1, y + h - 1, c);
+        for (let j = y + 1; j < y + h - 1; j++) { px(x, j, c); if (w > 1) px(x + w - 1, j, c); }
+      },
+      screenFillRect(x, y, w, h, c) {
+        c = col(c); x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+        for (let j = Math.max(0, y); j < Math.min(SCREEN_H, y + h); j++) hline(x, x + w - 1, j, c);
+      },
+      screenCircle(cx, cy, r, c) {
+        c = col(c); r = Math.round(Math.abs(r));
+        let x = r, y = 0, err = 1 - r;
+        const seen = new Set<number>();
+        const put = (a: number, b: number) => { const k = (b + 512) * 2048 + a + 512; if (!seen.has(k)) { seen.add(k); px(cx + a, cy + b, c); } };
+        while (x >= y) {
+          put(x, y); put(y, x); put(-y, x); put(-x, y); put(-x, -y); put(-y, -x); put(y, -x); put(x, -y);
+          y++;
+          if (err < 0) err += 2 * y + 1; else { x--; err += 2 * (y - x) + 1; }
+        }
+      },
+      screenFillCircle(cx, cy, r, c) {
+        c = col(c); r = Math.abs(r);
+        for (let dy = -Math.floor(r); dy <= Math.floor(r); dy++) {
+          const half = Math.floor(Math.sqrt(r * r - dy * dy) + 0.3);
+          hline(cx - half, cx + half, Math.round(cy) + dy, c);
+        }
+      },
+      screenTextSize(z) { textSize = Math.max(1, Math.min(4, Math.trunc(z) || 1)); },
+      screenShow() { board.shown.set(fb); board.screenVersion++; },
     };
 
     const checkIndex = (arr: any, i: number) => {
@@ -260,6 +343,7 @@ export class Runtime {
       c: 0,
       ln: 0,
       lib,
+      screen,
       async yield(force = false) {
         $.c = 0;
         if (self.stopped) throw new StopSignal();
@@ -309,6 +393,7 @@ export class Runtime {
         return n * a.length * elem;
       },
       fmt: formatFloat,
+      str: (a: ArrayLike<number>) => cString(a),
       print: (s: string, nl: number) => print(s + (nl ? '\n' : '')),
       printv(v: any, kind: string, opt: number | undefined, nl: number) {
         let s: string;

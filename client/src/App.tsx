@@ -206,6 +206,7 @@ export default function App() {
     }
     setCompileErrors([]);
     setRuntimeError(null);
+    engine.resetWorld();
     radio.clearValues();
     serialBuf.current = '';
     setSerial('');
@@ -314,6 +315,37 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [run, save, doUndo, doRedo, deleteSelection, rotatePart, selection]);
+
+  // Arrow keys / WASD steer the first joystick and Space presses it, while the program runs.
+  useEffect(() => {
+    if (!running) return;
+    const held = new Set<string>();
+    const KEYS: Record<string, string> = { arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r', arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd', ' ': 'p' };
+    const apply = () => {
+      const stick = projectRef.current.parts.find((pt) => pt.type === 'joystick');
+      if (!stick) return false;
+      const jx = held.has('l') && !held.has('r') ? 0 : held.has('r') && !held.has('l') ? 1 : 0.5;
+      const jy = held.has('u') && !held.has('d') ? 0 : held.has('d') && !held.has('u') ? 1 : 0.5;
+      const pressed = held.has('p');
+      const pr = stick.props;
+      if (pr.jx !== jx || pr.jy !== jy || !!pr.pressed !== pressed) patchProps(stick.id, { jx, jy, pressed }, false);
+      return true;
+    };
+    const handler = (down: boolean) => (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest('input, textarea, select, .cm-editor, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = KEYS[e.key.toLowerCase()];
+      if (!k) return;
+      if (down) held.add(k); else held.delete(k);
+      if (apply()) e.preventDefault();
+    };
+    const onDown = handler(true), onUp = handler(false);
+    const onBlur = () => { held.clear(); apply(); };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); window.removeEventListener('blur', onBlur); };
+  }, [running, patchProps]);
 
   // Tick the elapsed-time display while running.
   useEffect(() => {

@@ -18,6 +18,7 @@ export interface PartSim {
   speed?: number; // motors, -1..1
   servoTarget?: number | null; // degrees, null = no valid signal
   jointTargets?: (number | null)[]; // robot arm: shoulder, elbow, claw
+  linked?: boolean; // screen: data lines wired to the board's A4/A5
   powered?: boolean;
   buzzing?: number; // frequency (Hz) or 0
   voltage?: number; // across the part
@@ -147,6 +148,18 @@ export function solveCircuit(parts: Part[], wires: Wire[], board: BoardState, di
         break;
       case 'servo': G(n('vcc'), n('gnd'), 1 / 300); break;
       case 'robotArm': G(n('vcc'), n('gnd'), 1 / 150); break;
+      case 'screen': G(n('vcc'), n('gnd'), 1 / 2000); break;
+      case 'joystick': {
+        // Each axis is a 10 kΩ pot between VCC and GND; the wiper sits at the stick position.
+        const R = 10000;
+        for (const [axis, key] of [['vrx', 'jx'], ['vry', 'jy']] as const) {
+          const pos = Math.max(0, Math.min(1, Number(p.props[key] ?? 0.5)));
+          G(n('gnd'), n(axis), 1 / (R * pos + 0.5));
+          G(n(axis), n('vcc'), 1 / (R * (1 - pos) + 0.5));
+        }
+        if (p.props.pressed) G(n('sw'), n('gnd'), 100);
+        break;
+      }
       case 'motor': G(n('a'), n('b'), 1 / 25); break;
       case 'buzzer': G(n('+'), n('-'), 1 / 400); break;
     }
@@ -289,6 +302,12 @@ export function solveCircuit(parts: Part[], wires: Wire[], board: BoardState, di
           return t;
         });
         partSim.set(p.id, { powered, jointTargets });
+        break;
+      }
+      case 'screen': {
+        const powered = V[n('vcc')] - V[n('gnd')] > 3;
+        const linked = pinsOnNet(n('sda')).includes(18) && pinsOnNet(n('scl')).includes(19);
+        partSim.set(p.id, { powered, linked });
         break;
       }
       case 'tempSensor':

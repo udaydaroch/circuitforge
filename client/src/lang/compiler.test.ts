@@ -246,3 +246,70 @@ describe('examples', async () => {
     });
   }
 });
+
+describe('display', () => {
+  const ascii = (board: BoardState, x0: number, y0: number, w: number, h: number) => {
+    const rows: string[] = [];
+    for (let y = y0; y < y0 + h; y++) {
+      let r = '';
+      for (let x = x0; x < x0 + w; x++) r += board.shown[y * 128 + x] ? '#' : '.';
+      rows.push(r);
+    }
+    return rows.join('\n');
+  };
+
+  it('draws shapes and text into the frame shown by screenShow()', async () => {
+    const { board, error } = await run(`
+      int main() {
+        char name[] = "Hi";
+        screenFillRect(0, 0, 3, 2);
+        screenPixel(5, 0);
+        screenText(10, 0, name);
+        screenText(30, 0, 42);
+        screenLine(0, 10, 4, 14);
+        screenRect(10, 10, 4, 3);
+        screenShow();
+        screenClear();                // not shown until the next screenShow()
+        printf("%d %d", screenGetPixel(0, 0), SCREEN_WIDTH);
+        return 0;
+      }`);
+    expect(error).toBe('');
+    expect(ascii(board, 0, 0, 7, 2)).toBe('###..#.\n###....');
+    // "H" is 5 columns: first column of the H at x=10 is fully lit for 7 rows
+    for (let y = 0; y < 7; y++) expect(board.shown[y * 128 + 10]).toBe(1);
+    expect(ascii(board, 0, 10, 5, 5)).toBe('#....\n.#...\n..#..\n...#.\n....#');
+    expect(ascii(board, 10, 10, 4, 3)).toBe('####\n#..#\n####');
+    expect(board.draw.every((v) => v === 0)).toBe(true);
+  });
+
+  it('INVERT flips pixels and clipping ignores off-screen drawing', async () => {
+    const { board, error } = await run(`
+      int main() {
+        screenFillRect(-5, -5, 8, 7);
+        screenFillRect(0, 0, 4, 1, INVERT);
+        screenCircle(200, 200, 5);
+        screenShow();
+        return 0;
+      }`);
+    expect(error).toBe('');
+    expect(ascii(board, 0, 0, 4, 2)).toBe('...#\n###.');
+  });
+
+  it('rejects drawing a whole int array as text', () => {
+    expect(errorOf('int a[3]; void setup(){ screenText(0,0,a); } void loop(){}')?.message).toMatch(/whole array/);
+  });
+});
+
+describe('examples', () => {
+  it('only read input pins that are wired to something', async () => {
+    const { EXAMPLES } = await import('../examples');
+    for (const ex of EXAMPLES) {
+      const wired = new Set(ex.wires.flatMap((w) => [w.a, w.b]).filter((r) => r.startsWith('board:')).map((r) => r.slice(6)));
+      for (const m of ex.code.matchAll(/(?:digitalRead|analogRead)\((A?\d+)\)|pinMode\((A?\d+), INPUT/g)) {
+        const p = m[1] ?? m[2];
+        const name = p.startsWith('A') ? p : `D${p}`;
+        expect(wired.has(name), `${ex.name}: reads ${name} but nothing is wired to it`).toBe(true);
+      }
+    }
+  });
+});

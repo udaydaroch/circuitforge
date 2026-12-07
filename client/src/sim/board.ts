@@ -2,6 +2,7 @@ import { DIGITAL_PINS, ANALOG_PINS } from './catalog';
 
 export const PIN_COUNT = DIGITAL_PINS + ANALOG_PINS;
 export const MODE_INPUT = 0, MODE_OUTPUT = 1, MODE_PULLUP = 2;
+export const SCREEN_W = 128, SCREEN_H = 64;
 export type DriveKind = 'digital' | 'pwm' | 'servo' | 'tone';
 
 /** Electrical state of the microcontroller's pins, written by the running program. */
@@ -12,6 +13,10 @@ export class BoardState {
   servoAngle = new Float64Array(PIN_COUNT);
   toneFreq = new Float64Array(PIN_COUNT);
   version = 0; // bumps whenever anything changes, so the solver knows to re-run
+  /** Display: the program draws into `draw`; screenShow() copies it to `shown`, which the screen part displays. */
+  draw = new Uint8Array(SCREEN_W * SCREEN_H);
+  shown = new Uint8Array(SCREEN_W * SCREEN_H);
+  screenVersion = 0;
 
   reset() {
     this.mode.fill(0);
@@ -19,6 +24,9 @@ export class BoardState {
     this.kind.fill('digital');
     this.servoAngle.fill(0);
     this.toneFreq.fill(0);
+    this.draw.fill(0);
+    this.shown.fill(0);
+    this.screenVersion++;
     this.version++;
   }
 

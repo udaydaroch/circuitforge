@@ -15,6 +15,8 @@ const BLURBS: Partial<Record<PartType, string>> = {
   led: 'Lights up',
   servo: 'Turns to an angle',
   robotArm: '3 servos: shoulder, elbow, gripper',
+  screen: '128×64 display: text, shapes, games',
+  joystick: 'Thumb stick (X, Y) + button',
   motor: 'Spins',
   buzzer: 'Beeps and plays notes',
   button: 'Pressed while held',
@@ -113,6 +115,8 @@ export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, o
   if (sim?.voltage !== undefined) readout.push(`${sim.voltage.toFixed(2)} V`);
   if (part.type === 'ldr') readout.push(formatOhms(Math.round(ldrResistance(part.props.light))));
   if (part.type === 'servo') readout.push(sim?.powered ? (sim.servoTarget == null ? 'no signal' : `target ${Math.round(sim.servoTarget)}°`) : 'not powered');
+  if (part.type === 'screen') readout.push(!sim?.powered ? 'not powered' : sim.linked ? 'connected (SDA→A4, SCL→A5)' : 'wire SDA → A4 and SCL → A5');
+  if (part.type === 'joystick') readout.push('drag the stick, or use the arrow keys / WASD and Space while running');
   if (part.type === 'robotArm') readout.push(sim?.powered ? (sim.jointTargets?.some((t) => t != null) ? 'receiving signals' : 'no signal yet') : 'not powered');
   if (part.type === 'tempSensor') readout.push(sim?.powered ? 'powered' : 'not powered');
 
@@ -248,6 +252,15 @@ const REF: [string, [string, string][]][] = [
     ['servoWrite(pin, angle)', 'move a servo on that pin to 0-180°'],
     ['int servoRead(pin)', 'last angle written'],
     ['tone(pin, freq [, ms])  noTone(pin)', 'play a frequency on a buzzer'],
+  ]],
+  ['Display (OLED screen)', [
+    ['screenClear()  screenShow()', 'clear the drawing; show it on the screen (call once per frame)'],
+    ['screenText(x, y, text)  screenTextSize(1..4)', 'draw text, a number or a char array (6×8 px per letter at size 1)'],
+    ['screenPixel(x, y [, c])  int screenGetPixel(x, y)', 'set / read one pixel; x 0-127, y 0-63'],
+    ['screenLine(x0, y0, x1, y1 [, c])', 'draw a line'],
+    ['screenRect / screenFillRect(x, y, w, h [, c])', 'outline / filled rectangle'],
+    ['screenCircle / screenFillCircle(x, y, r [, c])', 'outline / filled circle'],
+    ['c: WHITE (1)  BLACK (0)  INVERT (2)', 'colour; SCREEN_WIDTH = 128, SCREEN_HEIGHT = 64'],
   ]],
   ['Radio (between computers)', [
     ['radioSend(channel, value)', 'send a number to all other boards in the room'],

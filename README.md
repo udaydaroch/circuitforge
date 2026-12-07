@@ -25,7 +25,14 @@ npm start             # builds the client, then serves everything on http://loca
 
 **Parts:** Core-1 board (14 digital pins with PWM on 3/5/6/9/10/11, A0–A5, 5V, 3V3, GND,
 built-in LED on 13, radio), battery, resistor, LED (5 colours), diode, push button,
-toggle switch, potentiometer, light sensor (LDR), temperature sensor, servo, DC motor, buzzer.
+toggle switch, potentiometer, joystick, light sensor (LDR), temperature sensor, servo, DC motor, buzzer,
+a 3-joint robot arm (with a block it can pick up and put down), and a 128×64 OLED display.
+
+**Screen and games.** Wire the display to A4 (SDA) and A5 (SCL), draw with `screenText`,
+`screenFillRect`, `screenLine`, `screenCircle` and friends, then call `screenShow()` to put the
+frame on screen. The examples include Pong, Snake, two-computer Pong over the radio, and a
+pick-and-place robot whose screen shows its plan step by step. While a program runs, the arrow
+keys / WASD steer the joystick and Space presses it.
 
 **Real circuit simulation.** A DC nodal-analysis solver computes every voltage and current, so:
 - an LED with no resistor burns out, and a reversed LED stays dark
@@ -85,7 +92,7 @@ client/src/lang/           C compiler (lexer, parser, type-checking code generat
 client/src/sim/            parts catalog, circuit solver, board state, runtime, audio
 client/src/net/radio.ts    WebSocket radio client
 client/src/ui/             workbench, part drawings, panels, editor
-client/src/examples.ts     11 ready-made example projects
+client/src/examples.ts     ready-made example projects (LEDs, sensors, radio, robot arm, games)
 ```
 
 Run the tests with `npm test`.

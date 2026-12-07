@@ -3,7 +3,7 @@
 
 export type PartType =
   | 'board' | 'battery' | 'resistor' | 'led' | 'diode' | 'button' | 'switch' | 'potentiometer'
-  | 'ldr' | 'tempSensor' | 'servo' | 'motor' | 'buzzer' | 'robotArm';
+  | 'ldr' | 'tempSensor' | 'servo' | 'motor' | 'buzzer' | 'robotArm' | 'screen' | 'joystick';
 
 export interface Part {
   id: string;
@@ -164,16 +164,45 @@ export const CATALOG: Record<PartType, PartDef> = {
   },
   robotArm: {
     type: 'robotArm', label: 'Robot arm', category: 'Output',
-    description: 'A 3-joint robot arm: shoulder, elbow and gripper are each a servo. Power it from 5V/GND and drive each joint with servoWrite(pin, angle). Gripper: 0 = open, 180 = closed.',
-    w: 200, h: 190,
+    description: 'A 3-joint robot arm with a block to pick up: shoulder, elbow and gripper are each a servo. Power it from 5V/GND and drive each joint with servoWrite(pin, angle). Gripper: 0 = open, 180 = closed. Close it around the block to pick it up, open it to let go. Reach shelf A with shoulder 80, elbow 25; table B with shoulder 136, elbow 180.',
+    w: 250, h: 190,
     pins: [
-      { name: 'gnd', x: 0, y: 120, label: 'GND', desc: 'ground → GND' },
+      { name: 'gnd', x: 0, y: 0, label: 'GND', desc: 'ground → GND' },
       { name: 'vcc', x: 0, y: 136, label: '5V', desc: 'power → 5V' },
       { name: 'shoulder', x: 0, y: 152, label: 'S1', desc: 'shoulder servo signal → a digital pin' },
       { name: 'elbow', x: 0, y: 168, label: 'S2', desc: 'elbow servo signal → a digital pin' },
       { name: 'claw', x: 0, y: 184, label: 'CLAW', desc: 'gripper servo signal → a digital pin (0 open, 180 closed)' },
     ],
     defaults: {}, fields: [],
+  },
+  screen: {
+    type: 'screen', label: 'Display (OLED)', category: 'Output',
+    description: '128×64 pixel screen. Wire GND → GND, VCC → 5V, SCL → A5, SDA → A4. Draw with screenClear(), screenText(), screenFillRect(), screenCircle()… then call screenShow() to put the frame on screen.',
+    w: 236, h: 150,
+    pins: [
+      { name: 'gnd', x: 73, y: 0, desc: 'ground → GND' },
+      { name: 'vcc', x: 103, y: 0, desc: 'power → 5V' },
+      { name: 'scl', x: 133, y: 0, desc: 'clock → A5' },
+      { name: 'sda', x: 163, y: 0, desc: 'data → A4' },
+    ],
+    defaults: {}, fields: [],
+  },
+  joystick: {
+    type: 'joystick', label: 'Joystick', category: 'Input',
+    description: 'Thumb joystick: two knobs (X and Y) and a push button. VRx/VRy → analog pins (0 = left/up, 1023 = right/down, ~512 centred), SW → a digital pin with INPUT_PULLUP (LOW when pressed). Drag the stick, or use the arrow keys / WASD and Space while running.',
+    w: 100, h: 120,
+    pins: [
+      { name: 'gnd', x: 14, y: 0, desc: 'ground → GND' },
+      { name: 'vcc', x: 32, y: 0, desc: 'power → 5V' },
+      { name: 'vrx', x: 50, y: 0, desc: 'X axis → an analog pin (A0-A5)' },
+      { name: 'vry', x: 68, y: 0, desc: 'Y axis → an analog pin (A0-A5)' },
+      { name: 'sw', x: 86, y: 0, desc: 'button → a digital pin (INPUT_PULLUP, LOW = pressed)' },
+    ],
+    defaults: { jx: 0.5, jy: 0.5, pressed: false },
+    fields: [
+      { key: 'jx', label: 'X', kind: 'slider', min: 0, max: 1, step: 0.01, live: true },
+      { key: 'jy', label: 'Y', kind: 'slider', min: 0, max: 1, step: 0.01, live: true },
+    ],
   },
   motor: {
     type: 'motor', label: 'DC motor', category: 'Output',

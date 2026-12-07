@@ -22,7 +22,7 @@ interface Props {
   onSelect(sel: Selection): void;
   onAddPart(type: PartType, x: number, y: number): void;
   onMovePart(id: string, x: number, y: number): void;
-  onPatchProps(id: string, patch: Record<string, any>): void;
+  onPatchProps(id: string, patch: Record<string, any>, doCommit?: boolean): void;
   onAddWire(a: string, b: string): void;
   onCommit(): void; // end of a drag: record an undo step
   onOpenExamples(): void;
@@ -33,6 +33,7 @@ type Drag =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
   | { kind: 'knob'; id: string; sy: number; start: number }
   | { kind: 'button'; id: string }
+  | { kind: 'stick'; id: string; sx: number; sy: number; moved: boolean }
   | { kind: 'wire'; sx: number; sy: number; moved: boolean };
 
 const GRID = 10;
@@ -53,6 +54,8 @@ const PART_HINTS: Partial<Record<PartType, string>> = {
   board: 'The board: drag from any pin to start a wire. Hover a pin to see what it is and its voltage.',
   led: 'LED: wire + (long leg) towards power through a resistor, and − (short leg) to GND.',
   robotArm: 'Robot arm: GND → GND, 5V → 5V, S1/S2/CLAW → digital pins. Move each joint with servoWrite(pin, angle).',
+  screen: 'Display: GND → GND, VCC → 5V, SCL → A5, SDA → A4. Draw in code, then call screenShow().',
+  joystick: 'Joystick: drag the stick (it springs back), click it to press. While running, arrow keys / WASD move it and Space presses it.',
   servo: 'Servo: GND → GND, 5V → 5V, SIG → a digital pin. Move it in code with servoWrite(pin, angle).',
 };
 
@@ -183,6 +186,11 @@ export const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(p
       setDrag({ kind: 'button', id: part.id });
       return;
     }
+    if (actuator && part.type === 'joystick') {
+      setDrag({ kind: 'stick', id: part.id, sx: e.clientX, sy: e.clientY, moved: false });
+      p.onSelect({ kind: 'part', id: part.id });
+      return;
+    }
     if (actuator && part.type === 'potentiometer') {
       setDrag({ kind: 'knob', id: part.id, sy: e.clientY, start: Number(part.props.position) });
       p.onSelect({ kind: 'part', id: part.id });
@@ -214,6 +222,15 @@ export const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(p
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
       if (!drag.moved) setDrag({ ...drag, moved: true });
       p.onMovePart(drag.id, snap(w.x - drag.dx), snap(w.y - drag.dy));
+    } else if (drag.kind === 'stick') {
+      const part = partById.get(drag.id);
+      if (!part) return;
+      // Screen-space drag, turned into the part's own (possibly rotated) axes.
+      let dx = (e.clientX - drag.sx) / view.zoom, dy = (e.clientY - drag.sy) / view.zoom;
+      for (let r = 0; r < ((4 - (part.rot & 3)) & 3); r++) [dx, dy] = [-dy, dx];
+      if (!drag.moved && Math.hypot(dx, dy) > 3) setDrag({ ...drag, moved: true });
+      const c = (v: number) => Math.round(Math.max(0, Math.min(1, 0.5 + v / 40)) * 100) / 100;
+      p.onPatchProps(drag.id, { jx: c(dx), jy: c(dy) }, false);
     } else if (drag.kind === 'knob') {
       const pos = Math.max(0, Math.min(1, drag.start + (drag.sy - e.clientY) / 150));
       p.onPatchProps(drag.id, { position: Math.round(pos * 100) / 100 });
@@ -233,6 +250,17 @@ export const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(p
       return;
     }
     if (drag?.kind === 'button') p.onPatchProps(drag.id, { pressed: false });
+    if (drag?.kind === 'stick') {
+      // Springs back to the centre; a click without dragging presses the stick's button.
+      p.onPatchProps(drag.id, { jx: 0.5, jy: 0.5 }, false);
+      if (!drag.moved) {
+        const id = drag.id;
+        p.onPatchProps(id, { pressed: true });
+        setTimeout(() => p.onPatchProps(id, { pressed: false }), 180);
+      }
+      setDrag(null);
+      return;
+    }
     if (drag?.kind === 'part' && !drag.moved) {
       const part = partById.get(drag.id);
       if (part?.type === 'switch' && drag.actuator) p.onPatchProps(part.id, { on: !part.props.on });
@@ -313,6 +341,8 @@ export const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(p
                   servoAngle={p.engine.servoAngle.get(part.id)}
                   motorAngle={p.engine.motorAngle.get(part.id)}
                   arm={part.type === 'robotArm' ? p.engine.armAngles(part.id) : undefined}
+                  block={part.type === 'robotArm' ? { ...p.engine.block(part.id) } : undefined}
+                  screen={part.type === 'screen' ? p.engine.screenImage() : undefined}
                   builtinLed={part.type === 'board' ? p.engine.builtinLed() : 0}
                   radioOnline={p.radioOnline}
                   running={p.running}

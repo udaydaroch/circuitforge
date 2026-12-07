@@ -489,8 +489,428 @@ void loop() {
 }`);
 }
 
+/** Screen below the board: GND, VCC (5V), SCL → A5, SDA → A4. */
+function addScreen(b: Builder, x = 470, y = 620) {
+  const scr = b.add('screen', x, y);
+  b.wire('board:GND2', `${scr}:gnd`, '#1f2937');
+  b.wire('board:5V', `${scr}:vcc`, '#ef4444');
+  b.wire('board:A5', `${scr}:scl`, '#3b82f6');
+  b.wire('board:A4', `${scr}:sda`, '#22c55e');
+  return scr;
+}
+
+/** Joystick to the lower left: X → A0, Y → A1, SW → A2 (used as a digital input). */
+function addJoystick(b: Builder) {
+  const js = b.add('joystick', 230, 620);
+  b.wire('board:GND1', `${js}:gnd`, '#1f2937');
+  b.wire('board:5V', `${js}:vcc`, '#ef4444');
+  b.wire('board:A0', `${js}:vrx`, '#a855f7');
+  b.wire('board:A1', `${js}:vry`, '#eab308');
+  b.wire('board:A2', `${js}:sw`, '#f97316');
+  return js;
+}
+
+function addBuzzer(b: Builder, pin = 5) {
+  const bz = b.add('buzzer', pinX(pin) - 17, 180);
+  b.wire(`board:D${pin}`, `${bz}:+`, '#f97316');
+  b.wire(`${bz}:-`, 'board:GND3', '#1f2937');
+}
+
+function pickAndPlace() {
+  const b = new Builder();
+  const arm = b.add('robotArm', 770, 330);
+  b.wire('board:GND2', `${arm}:gnd`, '#7c4a1e');
+  b.wire('board:5V', `${arm}:vcc`, '#ef4444');
+  b.wire('board:D9', `${arm}:shoulder`, '#f97316');
+  b.wire('board:D10', `${arm}:elbow`, '#eab308');
+  b.wire('board:D11', `${arm}:claw`, '#22c55e');
+  addScreen(b, 780, 580);
+  addBuzzer(b);
+  return b.build('Pick & place robot', 'A robot arm moves a block between shelf A and table B, forever. The screen shows its program and which step it is on.', `
+// PICK & PLACE ROBOT
+// The arm carries a block from shelf A to table B, then back again, forever.
+// The screen shows the robot's plan and the step it is working on.
+//
+//   D9 = shoulder   D10 = elbow   D11 = gripper (0 open, 180 closed)
+//   Screen: SDA -> A4, SCL -> A5     Buzzer: D5
+#define SHOULDER 9
+#define ELBOW    10
+#define CLAW     11
+
+// Arm poses (shoulder, elbow), measured by hand:
+#define A_ABOVE_S  80
+#define A_ABOVE_E  40
+#define A_S        80     // gripper right at the block on shelf A
+#define A_E        25
+#define B_ABOVE_S 118
+#define B_ABOVE_E 176
+#define B_S       136     // gripper right at the block on table B
+#define B_E       180
+
+String planAB[4] = {"Reach shelf A", "Grab the block", "Carry it to B", "Put it down"};
+String planBA[4] = {"Reach table B", "Grab the block", "Carry it to A", "Put it down"};
+
+int shoulder = 90, elbow = 90;   // where the arm is right now
+int step = 0;                    // which step of the plan we're on
+int goingToB = 1;                // 1 = moving A -> B, 0 = moving B -> A
+int delivered = 0;               // blocks moved so far
+
+void drawScreen(int progress) {
+  screenClear();
+  screenText(2, 2, "PICK&PLACE BOT");
+  screenText(110, 2, delivered);
+  screenFillRect(0, 0, 128, 11, INVERT);          // header bar
+
+  for (int i = 0; i < 4; i++) {
+    int y = 14 + i * 10;
+    if (goingToB) screenText(14, y, planAB[i]);
+    else          screenText(14, y, planBA[i]);
+    if (i < step)  screenText(2, y, "+");             // done
+    if (i == step) screenFillRect(0, y - 1, 128, 9, INVERT);
+  }
+
+  screenRect(0, 55, 128, 9);                       // progress of this step
+  screenFillRect(2, 57, progress * 124 / 100, 5);
+  screenShow();
+}
+
+// Glide smoothly to a pose, updating the screen as we go.
+void moveTo(int s, int e, int ms) {
+  int s0 = shoulder, e0 = elbow;
+  int n = ms / 20;
+  for (int i = 1; i <= n; i++) {
+    shoulder = s0 + (s - s0) * i / n;
+    elbow    = e0 + (e - e0) * i / n;
+    servoWrite(SHOULDER, shoulder);
+    servoWrite(ELBOW, elbow);
+    drawScreen(i * 100 / n);
+    delay(20);
+  }
+}
+
+void gripper(int close) {
+  for (int i = 1; i <= 10; i++) {
+    servoWrite(CLAW, close ? i * 18 : 180 - i * 18);
+    drawScreen(i * 10);
+    delay(50);
+  }
+}
+
+void setup() {
+  servoWrite(SHOULDER, 90);
+  servoWrite(ELBOW, 90);
+  servoWrite(CLAW, 0);
+  Serial.begin(9600);
+  Serial.println("Pick & place robot starting...");
+  drawScreen(0);
+  delay(800);
+}
+
+void loop() {
+  step = 0;                                             // 1. reach the block
+  Serial.println(goingToB ? "Reaching shelf A" : "Reaching table B");
+  if (goingToB) { moveTo(A_ABOVE_S, A_ABOVE_E, 1200); moveTo(A_S, A_E, 700); }
+  else          { moveTo(B_ABOVE_S, B_ABOVE_E, 1200); moveTo(B_S, B_E, 700); }
+
+  step = 1;                                             // 2. grab it
+  gripper(1);
+  tone(5, 1400, 60);
+
+  step = 2;                                             // 3. carry it over
+  if (goingToB) moveTo(A_ABOVE_S, A_ABOVE_E, 600);
+  else          moveTo(B_ABOVE_S, B_ABOVE_E, 600);
+  moveTo(90, 90, 1000);                                 // lift it high
+  if (goingToB) { moveTo(B_ABOVE_S, B_ABOVE_E, 1000); moveTo(B_S, B_E, 700); }
+  else          { moveTo(A_ABOVE_S, A_ABOVE_E, 1000); moveTo(A_S, A_E, 700); }
+
+  step = 3;                                             // 4. put it down
+  gripper(0);
+  delivered++;
+  tone(5, 900, 80);
+  Serial.print("Delivered! Total: ");
+  Serial.println(delivered);
+  if (goingToB) moveTo(B_ABOVE_S, B_ABOVE_E, 600);
+  else          moveTo(A_ABOVE_S, A_ABOVE_E, 600);
+
+  step = 4;                                             // all done, swap direction
+  drawScreen(100);
+  delay(600);
+  goingToB = !goingToB;
+}`);
+}
+
+function pong() {
+  const b = new Builder();
+  addScreen(b);
+  addJoystick(b);
+  addBuzzer(b);
+  return b.build('Pong (screen + joystick)', 'Classic Pong on the OLED screen. Move your paddle with the joystick (or the arrow keys) and beat the computer.', `
+// PONG on the screen.
+// Joystick Y (A1) moves your paddle on the left. Arrow keys / W S work too.
+// The computer plays the right paddle. First to 5 wins; press the stick (A2) or Space to play again.
+#define PADDLE 16
+
+float bx = 64, by = 32;     // ball position
+float vx = 1.5, vy = 0.8;   // ball speed
+int me = 0, cpu = 0;        // scores
+int py = 24, cy = 24;       // paddle tops
+
+void serve(int dir) {
+  bx = 64; by = random(16, 48);
+  vx = 1.5 * dir; vy = random(-10, 11) / 10.0;
+}
+
+void setup() {
+  pinMode(A2, INPUT_PULLUP);
+  serve(1);
+}
+
+void loop() {
+  if (me == 5 || cpu == 5) {                     // game over screen
+    screenClear();
+    screenTextSize(2);
+    screenText(10, 14, me == 5 ? "YOU WIN!" : "CPU WINS");
+    screenTextSize(1);
+    screenText(16, 44, "press the stick");
+    screenShow();
+    if (digitalRead(A2) == LOW) { me = 0; cpu = 0; serve(1); }
+    delay(30);
+    return;
+  }
+
+  // Your paddle: joystick is 0 (up) .. 1023 (down), ~512 in the middle.
+  py = constrain(py + (analogRead(A1) - 512) / 110, 0, 64 - PADDLE);
+  // Computer paddle chases the ball, a little slower than the ball can move.
+  if (cy + PADDLE / 2 < by - 2) cy++;
+  else if (cy + PADDLE / 2 > by + 2) cy--;
+
+  bx += vx; by += vy;
+  if (by < 1)  { by = 1;  vy = -vy; tone(5, 500, 15); }
+  if (by > 62) { by = 62; vy = -vy; tone(5, 500, 15); }
+  if (vx < 0 && bx <= 7 && bx >= 3 && by >= py - 1 && by <= py + PADDLE) {
+    vx = min(-vx * 1.08, 4.0);
+    vy = (by - (py + PADDLE / 2)) / 4.0;         // edges of the paddle angle the ball
+    tone(5, 880, 25);
+  }
+  if (vx > 0 && bx >= 120 && bx <= 124 && by >= cy - 1 && by <= cy + PADDLE) {
+    vx = -min(vx * 1.08, 4.0);
+    tone(5, 880, 25);
+  }
+  if (bx < 0)   { cpu++; tone(5, 200, 200); serve(1); }
+  if (bx > 127) { me++;  tone(5, 1200, 200); serve(-1); }
+
+  screenClear();
+  for (int y = 0; y < 64; y += 6) screenLine(64, y, 64, y + 2);   // the net
+  screenText(52, 2, me);
+  screenText(72, 2, cpu);
+  screenFillRect(3, py, 3, PADDLE);
+  screenFillRect(122, cy, 3, PADDLE);
+  screenFillRect(bx - 1, by - 1, 3, 3);
+  screenShow();
+  delay(16);
+}`);
+}
+
+function snake() {
+  const b = new Builder();
+  addScreen(b);
+  addJoystick(b);
+  addBuzzer(b);
+  return b.build('Snake (screen + joystick)', 'Snake on the OLED screen. Steer with the joystick or the arrow keys, eat the food, don\'t hit the walls or yourself.', `
+// SNAKE on the screen.
+// Steer with the joystick (A0 = X, A1 = Y) or the arrow keys / WASD.
+// Eat the food to grow. Press the stick (A2) or Space to restart.
+#define W 32          // grid is 32 x 14 cells of 4x4 pixels
+#define H 14
+#define TOP 8         // the grid starts below the score line
+
+int sx[448], sy[448];  // snake body, head first
+int len, dir, nextDir, fx, fy, score, best = 0, alive;
+unsigned long lastStep = 0;
+
+int onSnake(int x, int y) {
+  for (int i = 0; i < len; i++) if (sx[i] == x && sy[i] == y) return 1;
+  return 0;
+}
+
+void placeFood() {
+  do { fx = random(W); fy = random(H); } while (onSnake(fx, fy));
+}
+
+void newGame() {
+  len = 4;
+  for (int i = 0; i < len; i++) { sx[i] = 10 - i; sy[i] = 7; }
+  dir = 0; nextDir = 0;            // 0 right, 1 down, 2 left, 3 up
+  score = 0; alive = 1;
+  placeFood();
+}
+
+void setup() {
+  pinMode(A2, INPUT_PULLUP);
+  newGame();
+}
+
+void readStick() {
+  int jx = analogRead(A0), jy = analogRead(A1);
+  if (jx < 300 && dir != 0) nextDir = 2;          // can't turn straight back
+  else if (jx > 700 && dir != 2) nextDir = 0;
+  else if (jy < 300 && dir != 1) nextDir = 3;
+  else if (jy > 700 && dir != 3) nextDir = 1;
+}
+
+void draw() {
+  screenClear();
+  screenText(0, 0, "SNAKE");
+  screenText(46, 0, "score");
+  screenText(80, 0, score);
+  screenText(98, 0, "hi");
+  screenText(112, 0, best);
+  screenRect(0, TOP - 1, 128, H * 4 + 2);
+  screenFillCircle(fx * 4 + 1, TOP + fy * 4 + 1, 1);
+  for (int i = 0; i < len; i++) screenFillRect(sx[i] * 4, TOP + sy[i] * 4, 3, 3);
+  if (!alive) {
+    screenFillRect(14, 22, 100, 22, BLACK);
+    screenRect(14, 22, 100, 22);
+    screenText(37, 26, "GAME OVER");
+    screenText(22, 35, "press the stick");
+  }
+  screenShow();
+}
+
+void loop() {
+  readStick();
+  if (!alive) {
+    if (digitalRead(A2) == LOW) newGame();
+    delay(20);
+    return;
+  }
+  if (millis() - lastStep < 110) { delay(5); return; }
+  lastStep = millis();
+
+  dir = nextDir;
+  int nx = sx[0], ny = sy[0];
+  if (dir == 0) nx++; else if (dir == 1) ny++; else if (dir == 2) nx--; else ny--;
+
+  if (nx < 0 || nx >= W || ny < 0 || ny >= H || onSnake(nx, ny)) {
+    alive = 0;
+    if (score > best) best = score;
+    tone(5, 150, 400);
+    draw();
+    return;
+  }
+  int grow = (nx == fx && ny == fy);
+  if (grow) { len++; score++; tone(5, 1500, 40); }
+  for (int i = len - 1; i > 0; i--) { sx[i] = sx[i - 1]; sy[i] = sy[i - 1]; }
+  sx[0] = nx; sy[0] = ny;
+  if (grow) placeFood();
+  draw();
+}`);
+}
+
+const PONG2_SHARED = `
+#define PADDLE 16
+// Radio channels
+#define CH_LEFT   1   // left paddle (player 1)
+#define CH_RIGHT  2   // right paddle (player 2)
+#define CH_BX     3   // ball x
+#define CH_BY     4   // ball y
+#define CH_SL     5   // left score
+#define CH_SR     6   // right score
+
+void drawCourt(int lp, int rp, int bx, int by, int sl, int sr, int waiting) {
+  screenClear();
+  for (int y = 0; y < 64; y += 6) screenLine(64, y, 64, y + 2);
+  screenText(52, 2, sl);
+  screenText(72, 2, sr);
+  screenFillRect(3, lp, 3, PADDLE);
+  screenFillRect(122, rp, 3, PADDLE);
+  if (waiting) {
+    screenFillRect(14, 22, 100, 20, BLACK);
+    screenRect(14, 22, 100, 20);
+    screenText(20, 28, "waiting for P2..");
+  } else screenFillRect(bx - 1, by - 1, 3, 3);
+  screenShow();
+}`;
+
+function pongPlayer1() {
+  const b = new Builder();
+  addScreen(b);
+  addJoystick(b);
+  addBuzzer(b);
+  return b.build('Pong 2-player: player 1', 'Computer 1 of 2. Two-computer Pong over the radio: this board runs the ball and plays the left paddle. Join the same Radio room as player 2.', `
+// PONG FOR TWO COMPUTERS - player 1 (left paddle). Run "Pong 2-player: player 2"
+// on the other computer, in the same Radio room. This board runs the ball and the
+// score and radios them over; player 2 sends back their paddle position.
+// Joystick Y (A1) or the arrow keys move your paddle.
+` + PONG2_SHARED + `
+
+float bx = 64, by = 32, vx = 1.6, vy = 0.8;
+int lp = 24, sl = 0, sr = 0;
+
+void serve(int dir) {
+  bx = 64; by = random(16, 48);
+  vx = 1.6 * dir; vy = random(-10, 11) / 10.0;
+}
+
+void setup() { serve(1); }
+
+void loop() {
+  lp = constrain(lp + (analogRead(A1) - 512) / 110, 0, 64 - PADDLE);
+  int rp = radioRead(CH_RIGHT);
+  int waiting = !radioConnected();
+
+  if (!waiting) {
+    bx += vx; by += vy;
+    if (by < 1)  { by = 1;  vy = -vy; }
+    if (by > 62) { by = 62; vy = -vy; }
+    if (vx < 0 && bx <= 7 && bx >= 3 && by >= lp - 1 && by <= lp + PADDLE) {
+      vx = min(-vx * 1.06, 4.0); vy = (by - (lp + PADDLE / 2)) / 4.0; tone(5, 880, 25);
+    }
+    if (vx > 0 && bx >= 120 && bx <= 124 && by >= rp - 1 && by <= rp + PADDLE) {
+      vx = -min(vx * 1.06, 4.0); vy = (by - (rp + PADDLE / 2)) / 4.0; tone(5, 660, 25);
+    }
+    if (bx < 0)   { sr++; tone(5, 200, 200); serve(1); }
+    if (bx > 127) { sl++; tone(5, 1200, 200); serve(-1); }
+    if (sl == 7 || sr == 7) { sl = 0; sr = 0; }
+  }
+
+  radioSend(CH_LEFT, lp);
+  radioSend(CH_BX, bx);
+  radioSend(CH_BY, by);
+  radioSend(CH_SL, sl);
+  radioSend(CH_SR, sr);
+  drawCourt(lp, rp, bx, by, sl, sr, waiting);
+  delay(30);
+}`);
+}
+
+function pongPlayer2() {
+  const b = new Builder();
+  addScreen(b);
+  addJoystick(b);
+  addBuzzer(b);
+  return b.build('Pong 2-player: player 2', 'Computer 2 of 2. Plays the right paddle; the ball and score arrive over the radio from player 1.', `
+// PONG FOR TWO COMPUTERS - player 2 (right paddle). Run "Pong 2-player: player 1"
+// on the other computer, in the same Radio room.
+// Joystick Y (A1) or the arrow keys move your paddle.
+` + PONG2_SHARED + `
+
+int rp = 24;
+
+void setup() { }
+
+void loop() {
+  rp = constrain(rp + (analogRead(A1) - 512) / 110, 0, 64 - PADDLE);
+  radioSend(CH_RIGHT, rp);
+
+  drawCourt(radioRead(CH_LEFT), rp, radioRead(CH_BX), radioRead(CH_BY), radioRead(CH_SL), radioRead(CH_SR), !radioConnected());
+  delay(30);
+}`);
+}
+
 export const EXAMPLES: Example[] = [
   blink(), fade(), button(), nightLight(), thermometer(), knobServo(), melody(), binaryCounter(), batteryCircuit(), remoteController(), remoteReceiver(), robotController(), robotArm(),
+  pickAndPlace(), pong(), snake(), pongPlayer1(), pongPlayer2(),
 ];
 
 export const blankProject = (): Project => ({

@@ -578,12 +578,25 @@ const BUILTINS: Record<string, BuiltinSig> = {
   radioReadFloat: { ret: 'float', min: 1, max: 1 },
   radioAvailable: { ret: 'int', min: 1, max: 1 },
   radioConnected: { ret: 'int', min: 0, max: 0 },
+  screenClear: { ret: 'void', min: 0, max: 0 },
+  screenFill: { ret: 'void', min: 1, max: 1 },
+  screenShow: { ret: 'void', min: 0, max: 0 },
+  screenPixel: { ret: 'void', min: 2, max: 3 },
+  screenGetPixel: { ret: 'int', min: 2, max: 2 },
+  screenLine: { ret: 'void', min: 4, max: 5 },
+  screenRect: { ret: 'void', min: 4, max: 5 },
+  screenFillRect: { ret: 'void', min: 4, max: 5 },
+  screenCircle: { ret: 'void', min: 3, max: 4 },
+  screenFillCircle: { ret: 'void', min: 3, max: 4 },
+  screenText: { ret: 'void', min: 3, max: 3 },
+  screenTextSize: { ret: 'void', min: 1, max: 1 },
 };
 
 const CONSTANTS: Record<string, [number, Base]> = {
   HIGH: [1, 'int'], LOW: [0, 'int'], INPUT: [0, 'int'], OUTPUT: [1, 'int'], INPUT_PULLUP: [2, 'int'],
   LED_BUILTIN: [13, 'int'], A0: [14, 'int'], A1: [15, 'int'], A2: [16, 'int'], A3: [17, 'int'], A4: [18, 'int'], A5: [19, 'int'],
   PI: [Math.PI, 'float'], NULL: [0, 'int'], DEC: [10, 'int'], HEX: [16, 'int'], BIN: [2, 'int'], OCT: [8, 'int'],
+  SCREEN_WIDTH: [128, 'int'], SCREEN_HEIGHT: [64, 'int'], WHITE: [1, 'int'], BLACK: [0, 'int'], INVERT: [2, 'int'],
   RAND_MAX: [32767, 'int'], INT_MAX: [2147483647, 'int'], INT_MIN: [-2147483648, 'int'],
 };
 
@@ -1076,6 +1089,18 @@ class Gen {
     if (name === 'printf') {
       if (args[0].type.base !== 'string' || args[0].type.dims) this.err('printf needs a format string first', e.args[0]);
       return { code: `$.printf(${args.map((a: Ex) => a.code).join(', ')})`, type: T('void') };
+    }
+    if (name === 'screenText') {
+      const [x, y, v] = args;
+      if (!isNumeric(x.type) || !isNumeric(y.type)) this.err('screenText(x, y, text): x and y must be numbers', e);
+      let text: string;
+      if (v.type.dims === 1 && v.type.base === 'char') text = `$.str(${v.code})`;
+      else if (v.type.dims > 0) this.err('screenText cannot draw a whole array; draw elements in a loop', e.args[2]);
+      else if (v.type.base === 'string') text = v.code;
+      else if (v.type.base === 'float') text = `$.fmt(${v.code}, 2)`;
+      else if (v.type.base === 'char') text = `String.fromCharCode(${v.code})`;
+      else text = `String(${v.code})`;
+      return { code: `$.screen.text(${x.code}, ${y.code}, ${text})`, type: T('void') };
     }
     if (name === 'puts') {
       if (args[0].type.base !== 'string' && !(args[0].type.base === 'char' && args[0].type.dims === 1)) this.err('puts needs a string', e.args[0]);
