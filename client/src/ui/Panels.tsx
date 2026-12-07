@@ -8,35 +8,59 @@ import { PartView } from './PartView';
 export const WIRE_COLORS = ['#ef4444', '#1f2937', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#a855f7', '#f8fafc'];
 
 // ---------------------------------------------------------------- palette
+const BLURBS: Partial<Record<PartType, string>> = {
+  battery: 'Power without the board',
+  resistor: 'Limits current (use with LEDs)',
+  diode: 'One-way valve for current',
+  led: 'Lights up',
+  servo: 'Turns to an angle',
+  motor: 'Spins',
+  buzzer: 'Beeps and plays notes',
+  button: 'Pressed while held',
+  switch: 'Click to flip on/off',
+  potentiometer: 'A turnable knob',
+  ldr: 'Senses light',
+  tempSensor: 'Senses temperature',
+};
+
 export function Palette({ onAdd }: { onAdd(type: PartType): void }) {
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
   const groups = new Map<string, PartDef[]>();
   for (const def of Object.values(CATALOG)) {
     if (def.type === 'board') continue;
+    if (q && !`${def.label} ${def.category} ${def.description}`.toLowerCase().includes(q)) continue;
     if (!groups.has(def.category)) groups.set(def.category, []);
     groups.get(def.category)!.push(def);
   }
   return (
     <aside className="palette">
       <h3>Parts</h3>
+      <input className="palette-search" placeholder="Search parts…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <p className="palette-tip">Click a part to add it, or drag it onto the bench.</p>
+      {groups.size === 0 && <p className="muted small">No parts match “{query}”.</p>}
       {[...groups].map(([cat, defs]) => (
         <div key={cat} className="palette-group">
           <h4>{cat}</h4>
           {defs.map((def) => {
-            const scale = Math.min(1, 44 / Math.max(def.w, def.h));
+            const scale = Math.min(1, 40 / Math.max(def.w, def.h));
             return (
-              <div
+              <button
                 key={def.type}
                 className="palette-item"
                 draggable
                 onDragStart={(e) => { e.dataTransfer.setData('application/x-part', def.type); e.dataTransfer.effectAllowed = 'copy'; }}
-                onDoubleClick={() => onAdd(def.type)}
-                title={`${def.description}\n\nDrag onto the bench (or double-click to add).`}
+                onClick={() => onAdd(def.type)}
+                title={def.description}
               >
-                <svg width={48} height={48} viewBox={`${-(48 / scale - def.w) / 2} ${-(48 / scale - def.h) / 2} ${48 / scale} ${48 / scale}`}>
+                <svg width={44} height={44} viewBox={`${-(44 / scale - def.w) / 2} ${-(44 / scale - def.h) / 2} ${44 / scale} ${44 / scale}`}>
                   <PartView part={{ id: 'p', type: def.type, x: 0, y: 0, rot: 0, props: { ...def.defaults } }} />
                 </svg>
-                <span>{def.label}</span>
-              </div>
+                <span className="palette-text">
+                  <span>{def.label}</span>
+                  <span className="palette-blurb">{BLURBS[def.type]}</span>
+                </span>
+              </button>
             );
           })}
         </div>
@@ -55,9 +79,11 @@ interface InspectorProps {
   onRotate(id: string): void;
   onDelete(): void;
   onWireColor(id: string, color: string): void;
+  onClose(): void;
 }
 
-export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, onDelete, onWireColor }: InspectorProps) {
+export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, onDelete, onWireColor, onClose }: InspectorProps) {
+  const close = <button className="insp-close" onClick={onClose} title="Close (Esc)">✕</button>;
   if (wire) {
     const label = (ref: string) => {
       const { partId, pin } = splitRef(ref);
@@ -67,9 +93,9 @@ export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, o
     const v = engine.result.netVoltage[engine.result.netOf.get(wire.a) ?? -1] ?? 0;
     return (
       <div className="inspector">
-        <div className="insp-head"><b>Wire</b><span className="muted">{v.toFixed(2)} V</span></div>
+        <div className="insp-head"><b>Wire</b><span className="muted">{v.toFixed(2)} V</span>{close}</div>
         <div className="muted small">{label(wire.a)} → {label(wire.b)}</div>
-        <div className="swatches">
+        <div className="swatches"><span className="muted small">Colour</span>
           {WIRE_COLORS.map((c) => (
             <button key={c} className={`swatch ${c === wire.color ? 'on' : ''}`} style={{ background: c }} onClick={() => onWireColor(wire.id, c)} />
           ))}
@@ -90,7 +116,7 @@ export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, o
 
   return (
     <div className="inspector">
-      <div className="insp-head"><b>{def.label}</b><span className="muted">{readout.join(' · ')}</span></div>
+      <div className="insp-head"><b>{def.label}</b><span className="muted">{readout.join(' · ')}</span>{close}</div>
       <div className="muted small">{def.description}</div>
       {def.fields.map((f) => (
         <label key={f.key} className="field">

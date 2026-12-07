@@ -6,7 +6,7 @@ import { CATALOG, Part, PartType, Wire } from './sim/catalog';
 import { unlockAudio, updateBuzzers, setMuted as setAudioMuted } from './sim/audio';
 import { radio } from './net/radio';
 import { EXAMPLES, blankProject, type Project } from './examples';
-import { Workbench, type Selection } from './ui/Workbench';
+import { Workbench, type Selection, type WorkbenchHandle } from './ui/Workbench';
 import { Palette, Inspector, SerialMonitor, RadioPanel, Reference, WIRE_COLORS } from './ui/Panels';
 import { CodeEditor, type Problem } from './ui/CodeEditor';
 
@@ -45,7 +45,11 @@ export default function App() {
   const [wireColor, setWireColor] = useState(WIRE_COLORS[0]);
   const [, setFrame] = useState(0);
   const [fitSignal, setFitSignal] = useState(0);
-  const [modal, setModal] = useState<null | 'examples' | 'open'>(null);
+  const [modal, setModal] = useState<null | 'examples' | 'open' | 'help'>(null);
+  const [wireMenu, setWireMenu] = useState(false);
+  const [runStarted, setRunStarted] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const benchRef = useRef<WorkbenchHandle>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [room, setRoom] = useState(() => localStorage.getItem('circuitforge.room') ?? 'lab-1');
   const [boardName, setBoardName] = useState(() => localStorage.getItem('circuitforge.name') ?? `board-${Math.floor(Math.random() * 900 + 100)}`);
@@ -117,9 +121,31 @@ export default function App() {
     setSelection({ kind: 'part', id });
   }, [update]);
 
+  // Clicking a part in the palette drops it in the nearest empty spot to the middle
+  // of the view, so it never lands on top of the board or another part.
   const addPartAtFreeSpot = (type: PartType) => {
-    const n = projectRef.current.parts.length;
-    addPart(type, 60 + (n % 6) * 90, 40 + Math.floor(n / 6) * 90);
+    const def = CATALOG[type];
+    const c = benchRef.current?.viewCenter() ?? { x: 200, y: 200 };
+    const boxes = projectRef.current.parts.map((p) => {
+      const d = CATALOG[p.type];
+      const [w, h] = p.rot % 2 ? [d.h, d.w] : [d.w, d.h];
+      const cx = p.x + d.w / 2, cy = p.y + d.h / 2;
+      return { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
+    });
+    const free = (x: number, y: number) => {
+      const m = 25; // leave room for pins and wires
+      return !boxes.some((b) => x - m < b.x1 && x + def.w + m > b.x0 && y - m < b.y1 && y + def.h + m > b.y0);
+    };
+    let best = { x: c.x - def.w / 2, y: c.y - def.h / 2 };
+    search: for (let r = 0; r <= 900; r += 30) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2 - Math.PI / 2; // try above the centre first
+        const x = c.x - def.w / 2 + Math.cos(ang) * r, y = c.y - def.h / 2 + Math.sin(ang) * r;
+        if (free(x, y)) { best = { x, y }; break search; }
+        if (r === 0) break;
+      }
+    }
+    addPart(type, Math.round(best.x / 10) * 10, Math.round(best.y / 10) * 10);
   };
 
   const movePart = useCallback((id: string, x: number, y: number) => {
@@ -175,6 +201,7 @@ export default function App() {
     if (!res.ok) {
       setCompileErrors(res.errors);
       setTab('problems');
+      flash(`Can't run yet: fix the error on line ${res.errors[0].line} first`);
       return;
     }
     setCompileErrors([]);
@@ -190,6 +217,8 @@ export default function App() {
     });
     runtimeRef.current = rt;
     setRunning(true);
+    setRunStarted(Date.now());
+    setToast(null);
     setTab((t) => (t === 'problems' ? 'serial' : t));
     void rt.run(res.js, res.entry, (msg, line) => {
       setRuntimeError({ msg, line });
@@ -277,12 +306,21 @@ export default function App() {
       if (typing) return;
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
+      if (e.key === 'Escape') { setSelection(null); setWireMenu(false); }
+      if (e.key === '?') setModal('help');
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
       if (e.key.toLowerCase() === 'r' && !mod && selection?.kind === 'part') rotatePart(selection.id);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [run, save, doUndo, doRedo, deleteSelection, rotatePart, selection]);
+
+  // Tick the elapsed-time display while running.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
 
   // ---------------------------------------------------------------- render
   const problems: Problem[] = [
@@ -307,19 +345,38 @@ export default function App() {
           <button onClick={doUndo} title="Undo (Ctrl/Cmd+Z)">↶</button>
           <button onClick={doRedo} title="Redo (Shift+Ctrl/Cmd+Z)">↷</button>
           <span className="sep" />
-          <span className="muted small">Wire</span>
-          {WIRE_COLORS.map((c) => (
-            <button key={c} className={`swatch ${c === wireColor ? 'on' : ''}`} style={{ background: c }} onClick={() => setWireColor(c)} title="Colour for new wires" />
-          ))}
+          <div className="wire-picker">
+            <button onClick={() => setWireMenu((m) => !m)} title="Colour for new wires">
+              <span className="swatch-dot" style={{ background: wireColor }} /> Wire colour ▾
+            </button>
+            {wireMenu && (
+              <div className="wire-menu">
+                {WIRE_COLORS.map((c) => (
+                  <button key={c} className={`swatch ${c === wireColor ? 'on' : ''}`} style={{ background: c }} onClick={() => { setWireColor(c); setWireMenu(false); }} />
+                ))}
+              </div>
+            )}
+          </div>
+          <button onClick={() => setModal('help')} title="How to use CircuitForge (?)">? Help</button>
           <span className="sep" />
           <button onClick={() => { setMuted(!muted); setAudioMuted(!muted); }} title="Sound">{muted ? '🔇' : '🔊'}</button>
           <span className={`net-pill ${radioStatus.room ? 'on' : ''}`} onClick={() => setTab('radio')} title="Radio link">
             📡 {radioStatus.room ? `${radioStatus.room} (${radioStatus.peers.length})` : 'offline'}
           </span>
+          <span
+            className={`run-status ${running ? 'running' : compileErrors.length ? 'error' : ''}`}
+            onClick={() => compileErrors.length && setTab('problems')}
+          >
+            {running
+              ? `● Running ${formatElapsed(now - runStarted)}`
+              : compileErrors.length
+                ? `✖ Code has ${compileErrors.length === 1 ? 'an error' : 'errors'}`
+                : 'Stopped'}
+          </span>
           {running ? (
             <button className="stop" onClick={stop}>■ Stop</button>
           ) : (
-            <button className="run" onClick={run} title="Ctrl/Cmd+Enter">▶ Run</button>
+            <button className="run" onClick={run} title="Compile and run your code (Ctrl/Cmd+Enter)">▶ Run</button>
           )}
         </div>
       </header>
@@ -342,6 +399,8 @@ export default function App() {
             onPatchProps={patchProps}
             onAddWire={addWire}
             onCommit={commit}
+            onOpenExamples={() => setModal('examples')}
+            ref={benchRef}
           />
           {(selPart || selWire) && (
             <Inspector
@@ -353,6 +412,7 @@ export default function App() {
               onRotate={rotatePart}
               onDelete={deleteSelection}
               onWireColor={(id, color) => update((p) => ({ ...p, wires: p.wires.map((w) => (w.id === id ? { ...w, color } : w)) }))}
+              onClose={() => setSelection(null)}
             />
           )}
           {warnings.length > 0 && (
@@ -417,6 +477,7 @@ export default function App() {
           </div>
         </Modal>
       )}
+      {modal === 'help' && <HelpDialog onClose={() => setModal(null)} />}
       {modal === 'open' && <OpenDialog onClose={() => setModal(null)} onOpen={loadProject} currentId={project.id} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -469,6 +530,40 @@ function OpenDialog({ onClose, onOpen, currentId }: { onClose(): void; onOpen(p:
           </div>
         ))}
       </div>
+    </Modal>
+  );
+}
+
+function formatElapsed(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function HelpDialog({ onClose }: { onClose(): void }) {
+  const rows: [string, string][] = [
+    ['Add a part', 'Click it in the Parts list, or drag it onto the bench'],
+    ['Wire two pins', 'Drag from one pin to another (or click one pin, then the other)'],
+    ['See what a pin is', 'Hover it: you get its name and live voltage'],
+    ['Select', 'Click a part or wire; its settings appear at the top right'],
+    ['Move / rotate / delete', 'Drag a part · press R · press Delete (or use the buttons in its panel)'],
+    ['Press a button', 'Hold the mouse on its red cap'],
+    ['Flip a switch', 'Click it'],
+    ['Turn a knob', 'Drag the potentiometer knob up or down'],
+    ['Change light / temperature', 'Select the sensor and use its slider'],
+    ['Pan / zoom', 'Drag empty space · scroll or pinch (⤢ fits everything)'],
+    ['Run your code', '▶ Run, or Ctrl/Cmd+Enter. Errors show in the editor and the Problems tab'],
+    ['Undo / redo', 'Ctrl/Cmd+Z · Shift+Ctrl/Cmd+Z'],
+    ['Save to the server', 'Save, or Ctrl/Cmd+S. Your work is also kept in this browser automatically'],
+    ['Link two computers', 'Radio tab: join the same room on both, then use radioSend / radioRead'],
+  ];
+  return (
+    <Modal title="How to use CircuitForge" onClose={onClose}>
+      <table className="help-table">
+        <tbody>
+          {rows.map(([what, how]) => <tr key={what}><th>{what}</th><td>{how}</td></tr>)}
+        </tbody>
+      </table>
+      <p className="muted small">New to circuits? Open <b>Examples</b> and start with <b>Blink</b>. The <b>Reference</b> tab below the editor lists every function you can call from C.</p>
     </Modal>
   );
 }
