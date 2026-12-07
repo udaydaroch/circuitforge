@@ -1,0 +1,262 @@
+import { memo } from 'react';
+import { CATALOG, Part, formatOhms } from '../sim/catalog';
+import type { PartSim } from '../sim/circuit';
+
+const LED_RGB: Record<string, [string, string]> = {
+  red: ['#ff3b30', '#5a1512'],
+  green: ['#34e36a', '#11401f'],
+  blue: ['#3b82ff', '#142a55'],
+  yellow: ['#ffd60a', '#544611'],
+  white: ['#ffffff', '#55585e'],
+};
+
+const BAND = ['#000', '#7a4a1f', '#e02020', '#ff8a00', '#ffd400', '#1ea44b', '#2563eb', '#7c3aed', '#9ca3af', '#fff'];
+function resistorBands(ohms: number): string[] {
+  const exp = Math.max(0, Math.floor(Math.log10(Math.max(10, ohms))) - 1);
+  const digits = Math.round(ohms / 10 ** exp);
+  return [BAND[Math.floor(digits / 10) % 10], BAND[digits % 10], BAND[Math.min(9, exp)], '#c9a227'];
+}
+
+/** Text that stays upright when its part is rotated. */
+function Txt({ r, x = 0, y = 0, ...rest }: React.SVGProps<SVGTextElement> & { r: number; x?: number; y?: number }) {
+  if (!r) return <text x={x} y={y} {...rest} />;
+  // Rotate about the text's visual centre (roughly 4px above the baseline).
+  return <text x={x} y={y} transform={`rotate(${-r} ${x} ${Number(y) - 4})`} {...rest} />;
+}
+
+interface Props {
+  part: Part;
+  sim?: PartSim;
+  servoAngle?: number;
+  motorAngle?: number;
+  builtinLed?: number;
+  radioOnline?: boolean;
+  running?: boolean;
+}
+
+/** Draws a part in its own (unrotated) coordinate space. Pins are drawn by the workbench. */
+export const PartView = memo(function PartView({ part, sim, servoAngle = 90, motorAngle = 0, builtinLed = 0, radioOnline, running }: Props) {
+  const def = CATALOG[part.type];
+  const R = (part.rot & 3) * 90;
+  switch (part.type) {
+    case 'board':
+      return (
+        <g>
+          <rect x={0} y={0} width={def.w} height={def.h} rx={12} fill="#0b5d6b" stroke="#063a43" strokeWidth={2} />
+          <rect x={6} y={6} width={def.w - 12} height={def.h - 12} rx={9} fill="none" stroke="#0e7384" strokeWidth={1} />
+          {/* headers */}
+          <rect x={108} y={2} width={332} height={20} rx={3} fill="#1b1b1f" />
+          <rect x={58} y={238} width={90} height={20} rx={3} fill="#1b1b1f" />
+          <rect x={188} y={238} width={134} height={20} rx={3} fill="#1b1b1f" />
+          {/* USB + power jack */}
+          <rect x={-8} y={40} width={48} height={44} rx={3} fill="#b8bec6" stroke="#7b828c" />
+          <rect x={-6} y={150} width={40} height={50} rx={4} fill="#202125" />
+          {/* MCU */}
+          <rect x={210} y={110} width={150} height={56} rx={4} fill="#17181c" />
+          {Array.from({ length: 14 }, (_, i) => (
+            <g key={i}>
+              <rect x={216 + i * 10} y={104} width={4} height={6} fill="#c0c4c9" />
+              <rect x={216 + i * 10} y={166} width={4} height={6} fill="#c0c4c9" />
+            </g>
+          ))}
+          <text x={285} y={143} textAnchor="middle" fill="#9aa3ad" fontSize={13} fontFamily="monospace">CORE-1 MCU</text>
+          <text x={70} y={130} fill="#e6f6f8" fontSize={18} fontWeight={700} fontFamily="system-ui">CircuitForge</text>
+          <text x={70} y={148} fill="#8fd3de" fontSize={11} fontFamily="system-ui">Core-1 · 16 MHz · 5 V</text>
+          {/* radio module */}
+          <rect x={380} y={88} width={70} height={92} rx={4} fill="#1d3557" stroke="#457b9d" />
+          <path d="M392 102 h46 M392 110 h46 M392 118 h46" stroke="#e9c46a" strokeWidth={2} />
+          <text x={415} y={140} textAnchor="middle" fill="#cfe3f5" fontSize={10} fontFamily="system-ui">RADIO</text>
+          <circle cx={415} cy={160} r={5} fill={radioOnline ? '#4ade80' : '#3a4250'} stroke="#111" />
+          {/* status LEDs */}
+          <rect x={120} y={60} width={12} height={8} rx={2} fill={running ? '#4ade80' : '#2a3d2f'} />
+          <text x={137} y={68} fill="#bfe9ef" fontSize={9}>RUN</text>
+          <rect x={120} y={76} width={12} height={8} rx={2} fill="#ff9f1c" opacity={0.25 + 0.75 * builtinLed} />
+          <text x={137} y={84} fill="#bfe9ef" fontSize={9}>L (13)</text>
+          {builtinLed > 0.05 && <circle cx={126} cy={80} r={10} fill="#ff9f1c" opacity={0.35 * builtinLed} />}
+          <rect x={120} y={92} width={12} height={8} rx={2} fill="#4ade80" />
+          <text x={137} y={100} fill="#bfe9ef" fontSize={9}>PWR</text>
+          <text x={150} y={50} fill="#bfe9ef" fontSize={9}>DIGITAL (~PWM 3,5,6,9,10,11)</text>
+          <text x={62} y={218} fill="#bfe9ef" fontSize={9}>POWER</text>
+          <text x={200} y={218} fill="#bfe9ef" fontSize={9}>ANALOG IN</text>
+          {def.pins.map((p) => (
+            <text key={p.name} x={p.x} y={p.y < 100 ? p.y + 22 : p.y - 14} textAnchor="middle" fill="#e6f6f8" fontSize={8} fontFamily="monospace">
+              {p.label}
+            </text>
+          ))}
+        </g>
+      );
+
+    case 'battery': {
+      const v = part.props.voltage;
+      return (
+        <g>
+          <rect x={10} y={4} width={16} height={8} fill="#999" />
+          <rect x={34} y={4} width={16} height={8} fill="#999" />
+          <rect x={0} y={10} width={60} height={90} rx={6} fill={v >= 9 ? '#1f2937' : '#b45309'} stroke="#111" />
+          <rect x={0} y={10} width={60} height={30} rx={6} fill={v >= 9 ? '#f59e0b' : '#facc15'} />
+          <Txt r={R} x={30} y={74} textAnchor="middle" fill="#fff" fontSize={16} fontWeight={700}>{v}V</Txt>
+          <Txt r={R} x={18} y={30} textAnchor="middle" fontSize={14} fontWeight={700}>+</Txt>
+          <Txt r={R} x={42} y={30} textAnchor="middle" fontSize={14} fontWeight={700}>−</Txt>
+        </g>
+      );
+    }
+
+    case 'resistor': {
+      const bands = resistorBands(Number(part.props.resistance));
+      return (
+        <g>
+          <line x1={0} y1={10} x2={80} y2={10} stroke="#9ca3af" strokeWidth={2} />
+          <rect x={16} y={2} width={48} height={16} rx={7} fill="#e8c98f" stroke="#a08050" />
+          {bands.map((c, i) => <rect key={i} x={22 + i * 9 + (i === 3 ? 6 : 0)} y={2} width={4} height={16} fill={c} />)}
+          <title>{formatOhms(Number(part.props.resistance))}</title>
+          <Txt r={R} x={40} y={32} textAnchor="middle" fontSize={10} fill="#cbd5e1">{formatOhms(Number(part.props.resistance))}</Txt>
+        </g>
+      );
+    }
+
+    case 'led': {
+      const [on, off] = LED_RGB[part.props.color] ?? LED_RGB.red;
+      const b = sim?.brightness ?? 0;
+      const burnt = part.props.burnt;
+      return (
+        <g>
+          <line x1={14} y1={44} x2={14} y2={70} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={26} y1={44} x2={26} y2={64} stroke="#9ca3af" strokeWidth={2} />
+          {b > 0.02 && !burnt && <circle cx={20} cy={22} r={18 + 14 * b} fill={on} opacity={0.35 * b} filter="url(#glow)" />}
+          <path d="M6 44 V22 A14 14 0 0 1 34 22 V44 Z" fill={burnt ? '#2b2b2b' : off} stroke={burnt ? '#000' : on} strokeWidth={1.5} />
+          {!burnt && <path d="M6 44 V22 A14 14 0 0 1 34 22 V44 Z" fill={on} opacity={b} />}
+          <rect x={4} y={42} width={32} height={4} rx={1} fill={burnt ? '#222' : off} />
+          {burnt && <Txt r={R} x={20} y={28} textAnchor="middle" fontSize={14}>💥</Txt>}
+        </g>
+      );
+    }
+
+    case 'diode':
+      return (
+        <g>
+          <line x1={0} y1={10} x2={70} y2={10} stroke="#9ca3af" strokeWidth={2} />
+          <rect x={18} y={4} width={34} height={12} rx={3} fill="#1f2937" />
+          <rect x={44} y={4} width={5} height={12} fill="#d1d5db" />
+        </g>
+      );
+
+    case 'button': {
+      const pressed = part.props.pressed;
+      return (
+        <g>
+          <line x1={0} y1={25} x2={8} y2={25} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={42} y1={25} x2={50} y2={25} stroke="#9ca3af" strokeWidth={2} />
+          <rect x={6} y={6} width={38} height={38} rx={4} fill="#374151" stroke="#111" />
+          <circle className="actuator" cx={25} cy={25} r={pressed ? 11 : 13} fill={pressed ? '#7f1d1d' : '#dc2626'} stroke="#450a0a" style={{ cursor: 'pointer' }} />
+        </g>
+      );
+    }
+
+    case 'switch': {
+      const on = part.props.on;
+      return (
+        <g className="actuator" style={{ cursor: 'pointer' }}>
+          <line x1={0} y1={26} x2={10} y2={26} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={50} y1={26} x2={60} y2={26} stroke="#9ca3af" strokeWidth={2} />
+          <rect x={8} y={14} width={44} height={20} rx={4} fill="#1f2937" stroke="#111" />
+          <rect x={on ? 30 : 12} y={8} width={18} height={20} rx={3} fill={on ? '#22c55e' : '#9ca3af'} stroke="#111" />
+          <Txt r={R} x={30} y={46} textAnchor="middle" fontSize={9} fill="#cbd5e1">{on ? 'ON' : 'OFF'}</Txt>
+        </g>
+      );
+    }
+
+    case 'potentiometer': {
+      const pos = Number(part.props.position);
+      const angle = -135 + pos * 270;
+      return (
+        <g>
+          {[10, 30, 50].map((x) => <line key={x} x1={x} y1={44} x2={x} y2={66} stroke="#9ca3af" strokeWidth={2} />)}
+          <rect x={2} y={8} width={56} height={40} rx={4} fill="#1e3a8a" stroke="#0b1d4d" />
+          <g className="actuator knob" transform={`rotate(${angle} 30 26)`} style={{ cursor: 'ns-resize' }}>
+            <circle cx={30} cy={26} r={15} fill="#d1d5db" stroke="#6b7280" />
+            <rect x={28.5} y={12} width={3} height={10} fill="#111" />
+          </g>
+          <Txt r={R} x={30} y={6} textAnchor="middle" fontSize={9} fill="#cbd5e1">{Math.round(pos * 100)}%</Txt>
+        </g>
+      );
+    }
+
+    case 'ldr': {
+      const light = Number(part.props.light);
+      return (
+        <g>
+          <line x1={12} y1={34} x2={12} y2={56} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={28} y1={34} x2={28} y2={56} stroke="#9ca3af" strokeWidth={2} />
+          <circle cx={20} cy={20} r={16} fill="#f5e6c8" stroke="#a16207" />
+          <path d="M10 14 h20 M10 20 h20 M10 26 h20 M14 14 v6 M26 20 v6" stroke="#b45309" strokeWidth={1.5} fill="none" />
+          <Txt r={R} x={20} y={-4} textAnchor="middle" fontSize={11}>{light > 0.66 ? '☀️' : light > 0.33 ? '⛅' : '🌙'}</Txt>
+        </g>
+      );
+    }
+
+    case 'tempSensor': {
+      return (
+        <g>
+          {[10, 25, 40].map((x) => <line key={x} x1={x} y1={36} x2={x} y2={60} stroke="#9ca3af" strokeWidth={2} />)}
+          <path d="M4 36 V16 A21 21 0 0 1 46 16 V36 Z" fill="#111827" stroke="#000" />
+          <Txt r={R} x={25} y={28} textAnchor="middle" fill={sim?.powered ? '#fca5a5' : '#6b7280'} fontSize={11} fontWeight={700}>{part.props.temperature}°</Txt>
+        </g>
+      );
+    }
+
+    case 'servo': {
+      const powered = sim?.powered;
+      return (
+        <g>
+          <line x1={0} y1={28} x2={14} y2={28} stroke="#7c4a1e" strokeWidth={3} />
+          <line x1={0} y1={40} x2={14} y2={40} stroke="#dc2626" strokeWidth={3} />
+          <line x1={0} y1={52} x2={14} y2={52} stroke="#f97316" strokeWidth={3} />
+          <rect x={12} y={14} width={72} height={48} rx={4} fill="#2563eb" stroke="#1e3a8a" />
+          <rect x={4} y={30} width={88} height={14} rx={3} fill="#1d4ed8" opacity={0.6} />
+          <circle cx={58} cy={38} r={12} fill="#f1f5f9" stroke="#94a3b8" />
+          <g transform={`rotate(${180 - servoAngle} 58 38)`}>
+            <path d="M58 33 L94 36 Q97 38 94 40 L58 43 Z" fill="#f8fafc" stroke="#64748b" />
+          </g>
+          <circle cx={58} cy={38} r={3} fill="#64748b" />
+          <Txt r={R} x={34} y={74} fontSize={10} fill={powered ? '#93c5fd' : '#6b7280'}>{powered ? `${Math.round(servoAngle)}°` : 'no power'}</Txt>
+        </g>
+      );
+    }
+
+    case 'motor':
+      return (
+        <g>
+          <line x1={18} y1={46} x2={18} y2={60} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={42} y1={46} x2={42} y2={60} stroke="#9ca3af" strokeWidth={2} />
+          <rect x={4} y={6} width={52} height={42} rx={8} fill="#9ca3af" stroke="#4b5563" />
+          <circle cx={30} cy={27} r={16} fill="#e5e7eb" stroke="#6b7280" />
+          <g transform={`rotate(${motorAngle} 30 27)`}>
+            <path d="M30 27 L30 12 A15 15 0 0 1 43 20 Z" fill="#ef4444" />
+            <path d="M30 27 L30 42 A15 15 0 0 1 17 34 Z" fill="#ef4444" />
+          </g>
+          <circle cx={30} cy={27} r={3} fill="#374151" />
+        </g>
+      );
+
+    case 'buzzer': {
+      const on = (sim?.buzzing ?? 0) > 0;
+      return (
+        <g>
+          <line x1={17} y1={44} x2={17} y2={56} stroke="#9ca3af" strokeWidth={2} />
+          <line x1={33} y1={44} x2={33} y2={56} stroke="#9ca3af" strokeWidth={2} />
+          <circle cx={25} cy={24} r={21} fill="#111827" stroke="#000" />
+          <circle cx={25} cy={24} r={4} fill="#374151" />
+          {on && (
+            <g stroke="#facc15" strokeWidth={2} fill="none" className="pulse">
+              <path d="M48 12 Q54 24 48 36" />
+              <path d="M2 12 Q-4 24 2 36" />
+            </g>
+          )}
+          {on && <Txt r={R} x={25} y={-4} textAnchor="middle" fontSize={9} fill="#facc15">{Math.round(sim!.buzzing!)} Hz</Txt>}
+          <Txt r={R} x={10} y={10} fontSize={10} fill="#e5e7eb">+</Txt>
+        </g>
+      );
+    }
+  }
+  return null;
+});

@@ -1,0 +1,16 @@
+{
+  "name": "circuitforge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Virtual electronics lab: build circuits around a programmable board, write C, link boards across computers.",
+  "scripts": {
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently -n server,client -c blue,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "start": "npm run build && npm start --prefix server",
+    "test": "npm test --prefix client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
