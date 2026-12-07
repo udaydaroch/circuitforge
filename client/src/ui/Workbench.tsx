@@ -52,6 +52,7 @@ const PART_HINTS: Partial<Record<PartType, string>> = {
   tempSensor: 'Temperature sensor: select it, then change the temperature in the panel at the top right.',
   board: 'The board: drag from any pin to start a wire. Hover a pin to see what it is and its voltage.',
   led: 'LED: wire + (long leg) towards power through a resistor, and − (short leg) to GND.',
+  robotArm: 'Robot arm: GND → GND, 5V → 5V, S1/S2/CLAW → digital pins. Move each joint with servoWrite(pin, angle).',
   servo: 'Servo: GND → GND, 5V → 5V, SIG → a digital pin. Move it in code with servoWrite(pin, angle).',
 };
 
@@ -311,6 +312,7 @@ export const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(p
                   sim={result.parts.get(part.id)}
                   servoAngle={p.engine.servoAngle.get(part.id)}
                   motorAngle={p.engine.motorAngle.get(part.id)}
+                  arm={part.type === 'robotArm' ? p.engine.armAngles(part.id) : undefined}
                   builtinLed={part.type === 'board' ? p.engine.builtinLed() : 0}
                   radioOnline={p.radioOnline}
                   running={p.running}

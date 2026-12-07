@@ -3,7 +3,7 @@
 
 export type PartType =
   | 'board' | 'battery' | 'resistor' | 'led' | 'diode' | 'button' | 'switch' | 'potentiometer'
-  | 'ldr' | 'tempSensor' | 'servo' | 'motor' | 'buzzer';
+  | 'ldr' | 'tempSensor' | 'servo' | 'motor' | 'buzzer' | 'robotArm';
 
 export interface Part {
   id: string;
@@ -160,6 +160,19 @@ export const CATALOG: Record<PartType, PartDef> = {
     description: 'Rotates to an angle 0–180°. Brown = GND, red = 5V, orange = signal (any digital pin). Program with servoWrite(pin, angle).',
     w: 90, h: 70,
     pins: [{ name: 'gnd', x: 0, y: 28, label: 'GND', desc: 'brown wire → GND' }, { name: 'vcc', x: 0, y: 40, label: '5V', desc: 'red wire → 5V' }, { name: 'sig', x: 0, y: 52, label: 'SIG', desc: 'orange signal wire → any digital pin' }],
+    defaults: {}, fields: [],
+  },
+  robotArm: {
+    type: 'robotArm', label: 'Robot arm', category: 'Output',
+    description: 'A 3-joint robot arm: shoulder, elbow and gripper are each a servo. Power it from 5V/GND and drive each joint with servoWrite(pin, angle). Gripper: 0 = open, 180 = closed.',
+    w: 200, h: 190,
+    pins: [
+      { name: 'gnd', x: 0, y: 120, label: 'GND', desc: 'ground → GND' },
+      { name: 'vcc', x: 0, y: 136, label: '5V', desc: 'power → 5V' },
+      { name: 'shoulder', x: 0, y: 152, label: 'S1', desc: 'shoulder servo signal → a digital pin' },
+      { name: 'elbow', x: 0, y: 168, label: 'S2', desc: 'elbow servo signal → a digital pin' },
+      { name: 'claw', x: 0, y: 184, label: 'CLAW', desc: 'gripper servo signal → a digital pin (0 open, 180 closed)' },
+    ],
     defaults: {}, fields: [],
   },
   motor: {

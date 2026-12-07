@@ -34,6 +34,11 @@ export class Engine {
 
   pinVoltage(pin: number) { return this.result.pinVoltage[pin]; }
 
+  /** Current (animated) joint angles of a robot arm: shoulder, elbow, claw. */
+  armAngles(id: string): [number, number, number] {
+    return [this.servoAngle.get(`${id}:0`) ?? 90, this.servoAngle.get(`${id}:1`) ?? 90, this.servoAngle.get(`${id}:2`) ?? 0];
+  }
+
   builtinLed() {
     return this.board.mode[13] === MODE_OUTPUT ? this.board.outputVoltage(13) / 5 : 0;
   }
@@ -53,6 +58,16 @@ export class Engine {
           this.servoAngle.set(p.id, next);
           moved = true;
         }
+      } else if (p.type === 'robotArm') {
+        s?.jointTargets?.forEach((target, j) => {
+          const key = `${p.id}:${j}`;
+          const cur = this.servoAngle.get(key) ?? (j === 2 ? 0 : 90);
+          if (target != null && Math.abs(target - cur) > 0.05) {
+            const step = 300 * dt;
+            this.servoAngle.set(key, Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step);
+            moved = true;
+          }
+        });
       } else if (p.type === 'motor' && s?.speed && Math.abs(s.speed) > 0.02) {
         this.motorAngle.set(p.id, ((this.motorAngle.get(p.id) ?? 0) + s.speed * 900 * dt) % 360);
         moved = true;

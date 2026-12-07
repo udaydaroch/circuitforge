@@ -17,6 +17,7 @@ export interface PartSim {
   burnt?: boolean;
   speed?: number; // motors, -1..1
   servoTarget?: number | null; // degrees, null = no valid signal
+  jointTargets?: (number | null)[]; // robot arm: shoulder, elbow, claw
   powered?: boolean;
   buzzing?: number; // frequency (Hz) or 0
   voltage?: number; // across the part
@@ -145,6 +146,7 @@ export function solveCircuit(parts: Part[], wires: Wire[], board: BoardState, di
         sensors.push({ part: p, vcc: n('vcc'), out: n('out'), gnd: n('gnd') });
         break;
       case 'servo': G(n('vcc'), n('gnd'), 1 / 300); break;
+      case 'robotArm': G(n('vcc'), n('gnd'), 1 / 150); break;
       case 'motor': G(n('a'), n('b'), 1 / 25); break;
       case 'buzzer': G(n('+'), n('-'), 1 / 400); break;
     }
@@ -274,6 +276,19 @@ export function solveCircuit(parts: Part[], wires: Wire[], board: BoardState, di
           if (board.kind[pin] === 'servo' && board.mode[pin] === MODE_OUTPUT) target = board.servoAngle[pin];
         }
         partSim.set(p.id, { powered, servoTarget: powered ? target : null });
+        break;
+      }
+      case 'robotArm': {
+        const powered = V[n('vcc')] - V[n('gnd')] > 4;
+        const jointTargets = ['shoulder', 'elbow', 'claw'].map((j) => {
+          if (!powered) return null;
+          let t: number | null = null;
+          for (const pin of pinsOnNet(n(j))) {
+            if (board.kind[pin] === 'servo' && board.mode[pin] === MODE_OUTPUT) t = board.servoAngle[pin];
+          }
+          return t;
+        });
+        partSim.set(p.id, { powered, jointTargets });
         break;
       }
       case 'tempSensor':

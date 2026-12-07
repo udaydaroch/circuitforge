@@ -14,6 +14,7 @@ const BLURBS: Partial<Record<PartType, string>> = {
   diode: 'One-way valve for current',
   led: 'Lights up',
   servo: 'Turns to an angle',
+  robotArm: '3 servos: shoulder, elbow, gripper',
   motor: 'Spins',
   buzzer: 'Beeps and plays notes',
   button: 'Pressed while held',
@@ -112,6 +113,7 @@ export function Inspector({ part, wire, parts, engine, onPatchProps, onRotate, o
   if (sim?.voltage !== undefined) readout.push(`${sim.voltage.toFixed(2)} V`);
   if (part.type === 'ldr') readout.push(formatOhms(Math.round(ldrResistance(part.props.light))));
   if (part.type === 'servo') readout.push(sim?.powered ? (sim.servoTarget == null ? 'no signal' : `target ${Math.round(sim.servoTarget)}°`) : 'not powered');
+  if (part.type === 'robotArm') readout.push(sim?.powered ? (sim.jointTargets?.some((t) => t != null) ? 'receiving signals' : 'no signal yet') : 'not powered');
   if (part.type === 'tempSensor') readout.push(sim?.powered ? 'powered' : 'not powered');
 
   return (

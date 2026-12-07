@@ -382,8 +382,115 @@ void loop() {
 }`);
 }
 
+function robotController() {
+  const b = new Builder();
+  const pot1 = b.add('potentiometer', 430, 610, { position: 0.5 }, 2); // wiper 460 = A0
+  b.wire('board:5V', `${pot1}:right`, '#ef4444');
+  b.wire(`${pot1}:wiper`, 'board:A0', '#22c55e');
+  b.wire(`${pot1}:left`, 'board:GND1', '#1f2937');
+  const pot2 = b.add('potentiometer', 540, 610, { position: 0.5 }, 2); // wiper 570
+  b.wire('board:5V', `${pot2}:right`, '#ef4444');
+  b.wire(`${pot2}:wiper`, 'board:A1', '#3b82f6');
+  b.wire(`${pot2}:left`, 'board:GND2', '#1f2937');
+  const btn = b.add('button', 780, 190);
+  b.wire('board:D2', `${btn}:a`, '#a855f7');
+  b.wire(`${btn}:b`, 'board:GND3', '#1f2937');
+  const sw = b.add('switch', 775, 90);
+  b.wire('board:D4', `${sw}:a`, '#eab308');
+  b.wire(`${sw}:b`, 'board:GND3', '#1f2937');
+  b.led(8, 'green');
+  return b.build('Robot arm: controller', 'Computer 1 of 2. Two knobs steer the shoulder and elbow, the button grabs, and the switch turns on Autopilot. Pair with "Robot arm: robot".', `
+// ROBOT ARM REMOTE CONTROL - run this on computer #1.
+// Join the same room in the Radio tab on both computers, then run
+// "Robot arm: robot" on computer #2.
+//
+//   knob 1 (A0) -> shoulder     knob 2 (A1) -> elbow
+//   button (D2) -> grab         switch (D4) -> autopilot dance
+#define SHOULDER 1
+#define ELBOW    2
+#define CLAW     3
+
+void setup() {
+  pinMode(2, INPUT_PULLUP);   // button
+  pinMode(4, INPUT_PULLUP);   // autopilot switch
+  pinMode(8, OUTPUT);         // "link" LED
+  Serial.begin(9600);
+}
+
+void loop() {
+  int shoulder, elbow, claw;
+
+  if (digitalRead(4) == LOW) {
+    // Autopilot: smooth wave motion, grabbing every second.
+    float t = millis() / 1000.0;
+    shoulder = 90 + 45 * sin(t * 1.3);
+    elbow    = 90 + 60 * sin(t * 2.6 + 1.0);
+    claw     = ((int)t % 2 == 0) ? 180 : 0;
+  } else {
+    shoulder = map(analogRead(A0), 0, 1023, 10, 170);
+    elbow    = map(analogRead(A1), 0, 1023, 10, 170);
+    claw     = digitalRead(2) == LOW ? 180 : 0;
+  }
+
+  radioSend(SHOULDER, shoulder);
+  radioSend(ELBOW, elbow);
+  radioSend(CLAW, claw);
+
+  digitalWrite(8, radioConnected());   // green = robot is listening
+  delay(30);
+}`);
+}
+
+function robotArm() {
+  const b = new Builder();
+  const arm = b.add('robotArm', 770, 330);
+  b.wire('board:GND2', `${arm}:gnd`, '#7c4a1e');
+  b.wire('board:5V', `${arm}:vcc`, '#ef4444');
+  b.wire('board:D9', `${arm}:shoulder`, '#f97316');
+  b.wire('board:D10', `${arm}:elbow`, '#eab308');
+  b.wire('board:D11', `${arm}:claw`, '#22c55e');
+  b.led(8, 'blue');
+  const bz = b.add('buzzer', pinX(5) - 17, 180);
+  b.wire('board:D5', `${bz}:+`, '#f97316');
+  b.wire(`${bz}:-`, 'board:GND3', '#1f2937');
+  return b.build('Robot arm: robot', 'Computer 2 of 2. A 3-joint robot arm that obeys the controller over the network, and beeps when it grabs.', `
+// ROBOT ARM - run this on computer #2, in the same Radio room as the controller.
+// Each joint of the arm is a servo:
+//   D9 = shoulder, D10 = elbow, D11 = gripper (0 open, 180 closed)
+#define SHOULDER 1
+#define ELBOW    2
+#define CLAW     3
+
+int gripping = 0;
+
+void setup() {
+  pinMode(8, OUTPUT);
+  servoWrite(9, 90);     // start standing up straight
+  servoWrite(10, 90);
+  servoWrite(11, 0);     // gripper open
+  Serial.begin(9600);
+  Serial.println("Robot ready. Waiting for the controller...");
+}
+
+void loop() {
+  if (radioAvailable(SHOULDER)) servoWrite(9, radioRead(SHOULDER));
+  if (radioAvailable(ELBOW))    servoWrite(10, radioRead(ELBOW));
+  if (radioAvailable(CLAW)) {
+    int claw = radioRead(CLAW);
+    servoWrite(11, claw);
+    if (claw > 90 && !gripping) {
+      tone(5, 1400, 60);           // beep on grab
+      Serial.println("Grab!");
+    }
+    gripping = claw > 90;
+  }
+  digitalWrite(8, radioConnected());   // blue eye = controller connected
+  delay(10);
+}`);
+}
+
 export const EXAMPLES: Example[] = [
-  blink(), fade(), button(), nightLight(), thermometer(), knobServo(), melody(), binaryCounter(), batteryCircuit(), remoteController(), remoteReceiver(),
+  blink(), fade(), button(), nightLight(), thermometer(), knobServo(), melody(), binaryCounter(), batteryCircuit(), remoteController(), remoteReceiver(), robotController(), robotArm(),
 ];
 
 export const blankProject = (): Project => ({

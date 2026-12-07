@@ -29,13 +29,14 @@ interface Props {
   sim?: PartSim;
   servoAngle?: number;
   motorAngle?: number;
+  arm?: [number, number, number]; // robot arm joint angles: shoulder, elbow, claw
   builtinLed?: number;
   radioOnline?: boolean;
   running?: boolean;
 }
 
 /** Draws a part in its own (unrotated) coordinate space. Pins are drawn by the workbench. */
-export const PartView = memo(function PartView({ part, sim, servoAngle = 90, motorAngle = 0, builtinLed = 0, radioOnline, running }: Props) {
+export const PartView = memo(function PartView({ part, sim, servoAngle = 90, motorAngle = 0, arm = [90, 90, 0], builtinLed = 0, radioOnline, running }: Props) {
   const def = CATALOG[part.type];
   const R = (part.rot & 3) * 90;
   switch (part.type) {
@@ -219,6 +220,54 @@ export const PartView = memo(function PartView({ part, sim, servoAngle = 90, mot
           </g>
           <circle cx={58} cy={38} r={3} fill="#64748b" />
           <Txt r={R} x={34} y={74} fontSize={10} fill={powered ? '#93c5fd' : '#6b7280'}>{powered ? `${Math.round(servoAngle)}°` : 'no power'}</Txt>
+        </g>
+      );
+    }
+
+    case 'robotArm': {
+      const powered = sim?.powered;
+      const rad = (d: number) => (d * Math.PI) / 180;
+      const P = { x: 115, y: 138 };
+      const a1 = 180 - arm[0]; // shoulder: 90 = straight up
+      const a2 = a1 + (90 - arm[1]); // elbow: 90 = straight on from the lower arm
+      const p1 = { x: P.x + 62 * Math.cos(rad(a1)), y: P.y - 62 * Math.sin(rad(a1)) };
+      const p2 = { x: p1.x + 50 * Math.cos(rad(a2)), y: p1.y - 50 * Math.sin(rad(a2)) };
+      const spread = 6 + (1 - Math.min(180, Math.max(0, arm[2])) / 180) * 30; // claw: 0 open, 180 closed
+      const finger = (sign: number) => {
+        const a = a2 + sign * spread;
+        const tip = { x: p2.x + 22 * Math.cos(rad(a)), y: p2.y - 22 * Math.sin(rad(a)) };
+        const hook = { x: tip.x + 7 * Math.cos(rad(a2 - sign * 70)), y: tip.y - 7 * Math.sin(rad(a2 - sign * 70)) };
+        return `M${p2.x} ${p2.y} L${tip.x} ${tip.y} L${hook.x} ${hook.y}`;
+      };
+      const seg = (a: { x: number; y: number }, b: { x: number; y: number }) => (
+        <>
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#7c2d12" strokeWidth={15} strokeLinecap="round" />
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={powered ? '#f97316' : '#9a5b32'} strokeWidth={11} strokeLinecap="round" />
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#fdba74" strokeWidth={2} strokeLinecap="round" opacity={0.6} />
+        </>
+      );
+      return (
+        <g>
+          {/* ribbon cable from the pins into the base */}
+          {[120, 136, 152, 168, 184].map((y, i) => (
+            <path key={y} d={`M0 ${y} C 30 ${y}, 40 ${166 + i * 3}, 70 ${166 + i * 3}`} fill="none"
+              stroke={['#7c4a1e', '#dc2626', '#f97316', '#eab308', '#22c55e'][i]} strokeWidth={2.5} />
+          ))}
+          <rect x={60} y={160} width={110} height={28} rx={6} fill="#334155" stroke="#0f172a" />
+          <rect x={86} y={146} width={58} height={18} rx={4} fill="#475569" stroke="#0f172a" />
+          <text x={115} y={180} textAnchor="middle" fontSize={9} fill={powered ? '#93c5fd' : '#94a3b8'} fontFamily="ui-monospace, monospace">
+            {powered ? `${Math.round(arm[0])}° ${Math.round(arm[1])}° ${arm[2] > 90 ? 'GRIP' : 'OPEN'}` : 'NO POWER'}
+          </text>
+          {seg(P, p1)}
+          {seg(p1, p2)}
+          <path d={finger(1)} fill="none" stroke="#1f2937" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+          <path d={finger(-1)} fill="none" stroke="#1f2937" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx={P.x} cy={P.y} r={11} fill="#1f2937" stroke="#0f172a" />
+          <circle cx={P.x} cy={P.y} r={4} fill="#94a3b8" />
+          <circle cx={p1.x} cy={p1.y} r={9} fill="#1f2937" />
+          <circle cx={p1.x} cy={p1.y} r={3.5} fill="#94a3b8" />
+          <circle cx={p2.x} cy={p2.y} r={7} fill="#1f2937" />
+          <circle cx={P.x + 30} cy={155} r={3} fill={powered ? '#4ade80' : '#3f3f46'} />
         </g>
       );
     }
